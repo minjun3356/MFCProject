@@ -12,6 +12,9 @@
 #include "CUserSelectDlg.h"
 #include "CAdminAuthDlg.h"
 #include "CFactoryControlDlg.h"
+#include <set> // 중복 없는 카테고리를 뽑기 위해 추가
+#include <algorithm>
+
 // CDataForm 대화 상자
 
 IMPLEMENT_DYNAMIC(CDataForm, CDialogEx)
@@ -42,6 +45,12 @@ void CDataForm::DoDataExchange(CDataExchange* pDX)
 	DDX_Control(pDX, IDC_LIST_B_LINE, m_ctrlListBLine);
 	DDX_Control(pDX, IDC_BASKET_LIST, m_ctrlBasketList);
 	DDX_Control(pDX, IDC_EDIT_SEARCH, m_ctrlEditSearch);
+	DDX_Control(pDX, IDC_COMBO_A_LINE, m_comboALine);
+	DDX_Control(pDX, IDC_COMBO_B_LINE, m_comboBLine);
+	DDX_Control(pDX, IDC_COMBO_A_COMPONENT, m_comboAComponent);
+	DDX_Control(pDX, IDC_COMBO_B_COMPONENT, m_comboBComponent);
+	DDX_Control(pDX, IDC_STATIC_LOGO, m_ctrlLogo);
+
 }
 
 // <<< 메시지 맵 수정 >>>
@@ -60,6 +69,10 @@ BEGIN_MESSAGE_MAP(CDataForm, CDialogEx)
 	ON_BN_CLICKED(IDC_BUTTON_FACTORY_CONTROL, &CDataForm::OnBnClickedButtonFactoryControl)
 	ON_EN_CHANGE(IDC_EDIT_SEARCH, &CDataForm::OnEnChangeEditSearch)
 	ON_NOTIFY(NM_CUSTOMDRAW, IDC_BASKET_LIST, &CDataForm::OnNMCustomdrawBasketList)
+	ON_CBN_SELCHANGE(IDC_COMBO_A_LINE, &CDataForm::OnSelchangeComboALine)
+	ON_CBN_SELCHANGE(IDC_COMBO_B_LINE, &CDataForm::OnSelchangeComboBLine)
+	ON_CBN_SELCHANGE(IDC_COMBO_A_COMPONENT, &CDataForm::OnSelchangeComboAComponent)
+	ON_CBN_SELCHANGE(IDC_COMBO_B_COMPONENT, &CDataForm::OnSelchangeComboBComponent)
 END_MESSAGE_MAP()
 
 // CDataForm 메시지 처리기 (OnInitDialog 부터 GetFullPath 까지의 코드는 이전과 동일)
@@ -67,6 +80,9 @@ END_MESSAGE_MAP()
 BOOL CDataForm::OnInitDialog()
 {
 	CDialogEx::OnInitDialog();
+
+	// 리소스(IDB_COMPANY_LOGO)를 컨트롤(IDC_STATIC_LOGO)에 강제로 표시합니다.
+	m_ctrlLogo.SetBitmap(LoadBitmap(AfxGetInstanceHandle(), MAKEINTRESOURCE(IDB_COMPANY_LOGO))); // <<-- 이 한 줄만 추가해주세요.
 
 	m_ctrlEditSearch.SetCueBanner(_T("ex) [2025년] 전체 데이터"));
 
@@ -189,141 +205,107 @@ void CDataForm::OnTvnSelchangedDateTree(NMHDR* pNMHDR, LRESULT* pResult)
 
 void CDataForm::UpdateDataView(HTREEITEM hSelectedItem)
 {
+	// 1. 트리에서 선택된 아이템의 년/월/일 정보를 가져오는 부분 (기존과 동일)
 	HTREEITEM hParent = m_ctrlDateTree.GetParentItem(hSelectedItem);
 	HTREEITEM hGrandParent = (hParent != NULL) ? m_ctrlDateTree.GetParentItem(hParent) : NULL;
 
 	int nYear, nMonth, nDay;
 	CString strValue;
 
-	if (hGrandParent != NULL) // 일(Day) 노드 선택
+	// 2. <<-- 수정된 부분 -->>
+	// DB에서 데이터를 읽어오기 전에, 이전에 저장되어 있던 원본 데이터 벡터를 깨끗하게 비웁니다.
+	m_originalDataA.clear();
+	m_originalDataB.clear();
+
+	// 3. DB 연동 및 데이터 조회 부분 (거의 동일)
+	CDatabase db;
+	CRecordset rs(&db);
+	CString sDsn = _T("DRIVER={MySQL ODBC 9.4 Unicode Driver};SERVER=192.168.0.62;PORT=3306;DATABASE=projectserver;USER=admin1;PASSWORD=Moble;OPTION=3;");
+	CString sql;
+
+	// 4. DB 조회가 끝나면, '생산품' 콤보 박스를 먼저 채웁니다.
+	// (PopulateCategoryCombos 함수 내부에서 다음 단계인 PopulateComponentCombos와 ApplyFilter를 연쇄적으로 호출할 것입니다.)
+	PopulateCategoryCombos();
+
+	if (hGrandParent != NULL) // 일(Day) 노드를 선택한 경우
 	{
 		SetProductViewColumns();
 		nYear = _ttoi(m_ctrlDateTree.GetItemText(hGrandParent));
 		nMonth = _ttoi(m_ctrlDateTree.GetItemText(hParent));
 		nDay = _ttoi(m_ctrlDateTree.GetItemText(hSelectedItem));
 
-		CDatabase db;
-		CRecordset rs(&db);
-		CString sDsn = _T("DRIVER={MySQL ODBC 9.4 Unicode Driver};SERVER=192.168.0.62;PORT=3306;DATABASE=projectserver;USER=admin1;PASSWORD=Moble;OPTION=3;");
-		CString sql;
-
 		try
 		{
-			// 1. DB 연결
 			db.Open(NULL, FALSE, FALSE, sDsn);
-
-			// 2. SQL 쿼리 생성 (예: 2025년 8월 15일)
 			CString strDate;
 			strDate.Format(_T("%04d-%02d-%02d"), nYear, nMonth, nDay);
 			sql.Format(_T("SELECT device_name, component_name,quantity, defective, total FROM components_daily_snapshot WHERE snap_date = '%s'"), strDate);
-
-			// 3. 쿼리 실행
 			rs.Open(CRecordset::forwardOnly, sql, CRecordset::readOnly);
 
-			// 4. 리스트 컨트롤 채우기
-			int a_line_index = 0;
-			int b_line_index = 0;
-
-			while (!rs.IsEOF()) // 결과가 끝날 때까지 반복
+			while (!rs.IsEOF())
 			{
-				CString deviceName, componentName, quantity, defective, total;
-				rs.GetFieldValue(_T("device_name"), deviceName);
-				rs.GetFieldValue(_T("component_name"), componentName);
-				rs.GetFieldValue(_T("quantity"), quantity);
-				rs.GetFieldValue(_T("defective"), defective);
-				rs.GetFieldValue(_T("total"), total);
+				// <<-- 수정된 부분 -->>
+				// CDataFormViewData 구조체 변수를 만들어 DB 데이터를 임시로 담습니다.
+				CDataFormViewData data;
+				rs.GetFieldValue(_T("device_name"), data.sDeviceName);
+				rs.GetFieldValue(_T("component_name"), data.sComponentName);
+				rs.GetFieldValue(_T("quantity"), data.sQuantity);
+				rs.GetFieldValue(_T("defective"), data.sDefective);
+				rs.GetFieldValue(_T("total"), data.sTotal);
 
-				if (deviceName == _T("노트북") || deviceName == _T("TV")) // 이 부분은 실제 이름에 맞게 수정
+				// <<-- 수정된 부분 -->>
+				// 데이터를 리스트 컨트롤에 바로 추가하지 않고, 원본 데이터를 저장하는 벡터에 추가합니다.
+				if (data.sDeviceName == _T("노트북") || data.sDeviceName == _T("TV"))
 				{
-					// 변경 1: deviceName을 첫 컬럼(0)에 표시
-					int nIndex = m_ctrlListALine.InsertItem(a_line_index++, deviceName);
-					// 변경 2: componentName을 두 번째 컬럼(1)에 표시
-					m_ctrlListALine.SetItemText(nIndex, 1, componentName);
-					// 변경 3: 나머지 데이터 컬럼 인덱스 1씩 밀림
-					m_ctrlListALine.SetItemText(nIndex, 2, quantity);
-					m_ctrlListALine.SetItemText(nIndex, 3, defective);
-					m_ctrlListALine.SetItemText(nIndex, 4, total);
-					m_ctrlListALine.SetItemText(nIndex, 5, _T("0"));
+					m_originalDataA.push_back(data);
 				}
-				else // 그 외에는 B-Line
+				else
 				{
-					int nIndex = m_ctrlListBLine.InsertItem(b_line_index++, deviceName);
-					m_ctrlListBLine.SetItemText(nIndex, 1, componentName);
-					m_ctrlListBLine.SetItemText(nIndex, 2, quantity);
-					m_ctrlListBLine.SetItemText(nIndex, 3, defective);
-					m_ctrlListBLine.SetItemText(nIndex, 4, total);
-					m_ctrlListBLine.SetItemText(nIndex, 5, _T("0"));
+					m_originalDataB.push_back(data);
 				}
-
 				rs.MoveNext();
 			}
 		}
-
 		catch (CDBException* e)
 		{
 			AfxMessageBox(_T("DB 조회 중 오류 발생: ") + e->m_strError);
 			e->Delete();
 		}
-
-		// 5. DB 연결 해제
 		if (rs.IsOpen()) rs.Close();
 		if (db.IsOpen()) db.Close();
-
-
-		// A라인 데이터
 	}
-	else if (hParent != NULL) // 월(Month) 노드 선택
+	else if (hParent != NULL) // 월(Month) 노드를 선택한 경우
 	{
 		SetSummaryViewColumns(_T("월 총생산량"));
 		nYear = _ttoi(m_ctrlDateTree.GetItemText(hParent));
 		nMonth = _ttoi(m_ctrlDateTree.GetItemText(hSelectedItem));
 
-		// 2. DB 연동 코드
-		CDatabase db;
-		CRecordset rs(&db);
-		CString sDsn = _T("DRIVER={MySQL ODBC 9.4 Unicode Driver};SERVER=192.168.0.62;PORT=3306;DATABASE=projectserver;USER=admin1;PASSWORD=Moble;OPTION=3;");
-		CString sql;
-
 		try
 		{
 			db.Open(NULL, FALSE, FALSE, sDsn);
-
-			// 3. 월별 집계 SQL 쿼리 생성
 			sql.Format(_T("SELECT device_name, component_name, SUM(quantity) AS qty, SUM(defective) AS def, SUM(total) AS tot ")
 				_T("FROM components_daily_snapshot ")
 				_T("WHERE YEAR(snap_date) = %d AND MONTH(snap_date) = %d ")
 				_T("GROUP BY device_name, component_name"), nYear, nMonth);
-
 			rs.Open(CRecordset::forwardOnly, sql, CRecordset::readOnly);
 
-			// 4. 리스트 컨트롤 채우기
-			int a_line_index = 0;
-			int b_line_index = 0;
 			while (!rs.IsEOF())
 			{
-				CString deviceName, componentName, quantity, defective, total;
-				rs.GetFieldValue(_T("device_name"), deviceName);
-				rs.GetFieldValue(_T("component_name"), componentName);
-				rs.GetFieldValue(_T("qty"), quantity);
-				rs.GetFieldValue(_T("def"), defective);
-				rs.GetFieldValue(_T("tot"), total);
+				// <<-- 수정된 부분 -->>
+				CDataFormViewData data;
+				rs.GetFieldValue(_T("device_name"), data.sDeviceName);
+				rs.GetFieldValue(_T("component_name"), data.sComponentName);
+				rs.GetFieldValue(_T("qty"), data.sQuantity);
+				rs.GetFieldValue(_T("def"), data.sDefective);
+				rs.GetFieldValue(_T("tot"), data.sTotal);
 
-				// device_name 값에 따라 A/B 라인 구분
-				if (deviceName.Find(_T("노트북")) != -1 || deviceName.Find(_T("TV")) != -1)
+				if (data.sDeviceName.Find(_T("노트북")) != -1 || data.sDeviceName.Find(_T("TV")) != -1)
 				{
-					int nIndex = m_ctrlListALine.InsertItem(a_line_index++, deviceName);
-					m_ctrlListALine.SetItemText(nIndex, 1, componentName);
-					m_ctrlListALine.SetItemText(nIndex, 2, quantity);
-					m_ctrlListALine.SetItemText(nIndex, 3, defective);
-					m_ctrlListALine.SetItemText(nIndex, 4, total);
+					m_originalDataA.push_back(data);
 				}
 				else
 				{
-					int nIndex = m_ctrlListBLine.InsertItem(b_line_index++, deviceName);
-					m_ctrlListBLine.SetItemText(nIndex, 1, componentName);
-					m_ctrlListBLine.SetItemText(nIndex, 2, quantity);
-					m_ctrlListBLine.SetItemText(nIndex, 3, defective);
-					m_ctrlListBLine.SetItemText(nIndex, 4, total);
+					m_originalDataB.push_back(data);
 				}
 				rs.MoveNext();
 			}
@@ -337,57 +319,37 @@ void CDataForm::UpdateDataView(HTREEITEM hSelectedItem)
 		if (rs.IsOpen()) rs.Close();
 		if (db.IsOpen()) db.Close();
 	}
-	else // 년(Year) 노드 선택
+	else // 년(Year) 노드를 선택한 경우
 	{
 		SetSummaryViewColumns(_T("년 총생산량"));
 		nYear = _ttoi(m_ctrlDateTree.GetItemText(hSelectedItem));
 
-		// 2. DB 연동 코드
-		CDatabase db;
-		CRecordset rs(&db);
-		CString sDsn = _T("DRIVER={MySQL ODBC 9.4 Unicode Driver};SERVER=192.168.0.62;PORT=3306;DATABASE=projectserver;USER=admin1;PASSWORD=Moble;OPTION=3;");
-		CString sql;
-
 		try
 		{
 			db.Open(NULL, FALSE, FALSE, sDsn);
-
-			// 3. 년별 집계 SQL 쿼리 생성
 			sql.Format(_T("SELECT device_name, component_name, SUM(quantity) AS qty, SUM(defective) AS def, SUM(total) AS tot ")
 				_T("FROM components_daily_snapshot ")
 				_T("WHERE YEAR(snap_date) = %d ")
 				_T("GROUP BY device_name, component_name"), nYear);
-
 			rs.Open(CRecordset::forwardOnly, sql, CRecordset::readOnly);
 
-			// 4. 리스트 컨트롤 채우기
-			int a_line_index = 0;
-			int b_line_index = 0;
 			while (!rs.IsEOF())
 			{
-				CString deviceName, componentName, quantity, defective, total;
-				rs.GetFieldValue(_T("device_name"), deviceName);
-				rs.GetFieldValue(_T("component_name"), componentName);
-				rs.GetFieldValue(_T("qty"), quantity);
-				rs.GetFieldValue(_T("def"), defective);
-				rs.GetFieldValue(_T("tot"), total);
+				// <<-- 수정된 부분 -->>
+				CDataFormViewData data;
+				rs.GetFieldValue(_T("device_name"), data.sDeviceName);
+				rs.GetFieldValue(_T("component_name"), data.sComponentName);
+				rs.GetFieldValue(_T("qty"), data.sQuantity);
+				rs.GetFieldValue(_T("def"), data.sDefective);
+				rs.GetFieldValue(_T("tot"), data.sTotal);
 
-				// device_name 값에 따라 A/B 라인 구분
-				if (deviceName.Find(_T("TV")) != -1 || deviceName.Find(_T("노트북")) != -1)
+				if (data.sDeviceName.Find(_T("TV")) != -1 || data.sDeviceName.Find(_T("노트북")) != -1)
 				{
-					int nIndex = m_ctrlListALine.InsertItem(a_line_index++, deviceName);
-					m_ctrlListALine.SetItemText(nIndex, 1, componentName);
-					m_ctrlListALine.SetItemText(nIndex, 2, quantity);
-					m_ctrlListALine.SetItemText(nIndex, 3, defective);
-					m_ctrlListALine.SetItemText(nIndex, 4, total);
+					m_originalDataA.push_back(data);
 				}
 				else
 				{
-					int nIndex = m_ctrlListBLine.InsertItem(b_line_index++, deviceName);
-					m_ctrlListBLine.SetItemText(nIndex, 1, componentName);
-					m_ctrlListBLine.SetItemText(nIndex, 2, quantity);
-					m_ctrlListBLine.SetItemText(nIndex, 3, defective);
-					m_ctrlListBLine.SetItemText(nIndex, 4, total);
+					m_originalDataB.push_back(data);
 				}
 				rs.MoveNext();
 			}
@@ -401,6 +363,192 @@ void CDataForm::UpdateDataView(HTREEITEM hSelectedItem)
 		if (rs.IsOpen()) rs.Close();
 		if (db.IsOpen()) db.Close();
 	}
+
+	// 4. <<-- 새로 추가된 핵심 부분 -->>
+	// DB 조회가 모두 끝나고 원본 데이터가 벡터에 다 저장되면,
+	// 이 데이터를 바탕으로 콤보 박스를 채우고("전체", "TV", "노트북" 등)
+	// 리스트 컨트롤에 "전체" 필터를 적용하여 화면에 처음 보여줍니다.
+	PopulateCategoryCombos();
+}
+
+bool CompareKoreanFirst(const CString& a, const CString& b)
+{
+	return lstrcmpiW(a, b) < 0;
+}
+
+void CDataForm::PopulateCategoryCombos()
+{
+	m_comboALine.ResetContent();
+	m_comboBLine.ResetContent();
+
+	std::set<CString> setCategoriesA, setCategoriesB;
+	for (const auto& data : m_originalDataA)
+	{
+		setCategoriesA.insert(data.sDeviceName);
+	}
+	for (const auto& data : m_originalDataB)
+	{
+		setCategoriesB.insert(data.sDeviceName);
+	}
+
+	std::vector<CString> vecCategoriesA(setCategoriesA.begin(), setCategoriesA.end());
+	std::vector<CString> vecCategoriesB(setCategoriesB.begin(), setCategoriesB.end());
+
+	std::sort(vecCategoriesA.begin(), vecCategoriesA.end(), CompareKoreanFirst);
+	std::sort(vecCategoriesB.begin(), vecCategoriesB.end(), CompareKoreanFirst);
+
+	m_comboALine.AddString(_T("전체"));
+	m_comboBLine.AddString(_T("전체"));
+
+	for (const auto& category : vecCategoriesA)
+	{
+		m_comboALine.AddString(category);
+	}
+	for (const auto& category : vecCategoriesB)
+	{
+		m_comboBLine.AddString(category);
+	}
+
+	m_comboALine.SetCurSel(0);
+	m_comboBLine.SetCurSel(0);
+
+	// <<-- 중요: 연쇄 호출 -->>
+	// '생산품' 콤보 박스를 다 채운 후, '전체'를 기준으로 '생산 부품' 콤보 박스를 채우고 최종 필터를 적용합니다.
+	PopulateComponentCombos(m_comboAComponent, m_originalDataA, _T(""));
+	PopulateComponentCombos(m_comboBComponent, m_originalDataB, _T(""));
+	ApplyFilter();
+}
+
+// A-Line 콤보 박스의 선택이 변경되었을 때 호출되는 이벤트 핸들러
+void CDataForm::OnSelchangeComboALine()
+{
+	// 1. 선택된 '생산품'에 맞는 '생산 부품' 목록으로 두 번째 콤보 박스를 채웁니다.
+	CString selectedProduct;
+	int nCurSel = m_comboALine.GetCurSel();
+	if (nCurSel > 0) // '전체'가 아닐 경우
+	{
+		m_comboALine.GetLBText(nCurSel, selectedProduct);
+	}
+	PopulateComponentCombos(m_comboAComponent, m_originalDataA, selectedProduct);
+
+	// 2. 최종 필터를 적용합니다.
+	ApplyFilter();
+}
+
+// B-Line 콤보 박스의 선택이 변경되었을 때 호출되는 이벤트 핸들러
+void CDataForm::OnSelchangeComboBLine()
+{
+	CString selectedProduct;
+	int nCurSel = m_comboBLine.GetCurSel();
+	if (nCurSel > 0)
+	{
+		m_comboBLine.GetLBText(nCurSel, selectedProduct);
+	}
+	PopulateComponentCombos(m_comboBComponent, m_originalDataB, selectedProduct);
+	ApplyFilter();
+}
+
+void CDataForm::OnSelchangeComboAComponent()
+{
+	// 필터만 다시 적용하면 됩니다.
+	ApplyFilter();
+}
+
+void CDataForm::OnSelchangeComboBComponent()
+{
+	// 필터만 다시 적용하면 됩니다.
+	ApplyFilter();
+}
+
+void CDataForm::PopulateComponentCombos(CComboBox& componentCombo, const std::vector<CDataFormViewData>& originalData, const CString& selectedProduct)
+{
+	componentCombo.ResetContent();
+
+	std::set<CString> setComponents;
+	for (const auto& data : originalData)
+	{
+		// 선택된 '생산품'이 없거나('전체'와 동일) 일치하는 경우에만 부품을 추출
+		if (selectedProduct.IsEmpty() || data.sDeviceName == selectedProduct)
+		{
+			setComponents.insert(data.sComponentName);
+		}
+	}
+
+	std::vector<CString> vecComponents(setComponents.begin(), setComponents.end());
+	std::sort(vecComponents.begin(), vecComponents.end(), CompareKoreanFirst);
+
+	componentCombo.AddString(_T("전체"));
+	for (const auto& component : vecComponents)
+	{
+		componentCombo.AddString(component);
+	}
+	componentCombo.SetCurSel(0);
+}
+
+void CDataForm::ApplyFilter()
+{
+	// --- A-Line 필터링 ---
+	m_ctrlListALine.SetRedraw(FALSE);
+	m_ctrlListALine.DeleteAllItems();
+
+	CString selectedProductA, selectedComponentA;
+	int nProductSelA = m_comboALine.GetCurSel();
+	int nComponentSelA = m_comboAComponent.GetCurSel();
+
+	// '전체'가 아닌 경우에만 선택된 텍스트를 가져옴
+	if (nProductSelA > 0) m_comboALine.GetLBText(nProductSelA, selectedProductA);
+	if (nComponentSelA > 0) m_comboAComponent.GetLBText(nComponentSelA, selectedComponentA);
+
+	int nIndexA = 0;
+	for (const auto& data : m_originalDataA)
+	{
+		// 2단계 필터 조건: 생산품과 생산 부품이 모두 일치하거나 '전체'인 경우
+		bool bProductMatch = (nProductSelA == 0 || data.sDeviceName == selectedProductA);
+		bool bComponentMatch = (nComponentSelA == 0 || data.sComponentName == selectedComponentA);
+
+		if (bProductMatch && bComponentMatch)
+		{
+			m_ctrlListALine.InsertItem(nIndexA, data.sDeviceName);
+			m_ctrlListALine.SetItemText(nIndexA, 1, data.sComponentName);
+			m_ctrlListALine.SetItemText(nIndexA, 2, data.sQuantity);
+			m_ctrlListALine.SetItemText(nIndexA, 3, data.sDefective);
+			m_ctrlListALine.SetItemText(nIndexA, 4, data.sTotal);
+			nIndexA++;
+		}
+	}
+	m_ctrlListALine.SetRedraw(TRUE);
+	m_ctrlListALine.Invalidate();
+
+
+	// --- B-Line 필터링 (A-Line과 동일한 로직) ---
+	m_ctrlListBLine.SetRedraw(FALSE);
+	m_ctrlListBLine.DeleteAllItems();
+
+	CString selectedProductB, selectedComponentB;
+	int nProductSelB = m_comboBLine.GetCurSel();
+	int nComponentSelB = m_comboBComponent.GetCurSel();
+
+	if (nProductSelB > 0) m_comboBLine.GetLBText(nProductSelB, selectedProductB);
+	if (nComponentSelB > 0) m_comboBComponent.GetLBText(nComponentSelB, selectedComponentB);
+
+	int nIndexB = 0;
+	for (const auto& data : m_originalDataB)
+	{
+		bool bProductMatch = (nProductSelB == 0 || data.sDeviceName == selectedProductB);
+		bool bComponentMatch = (nComponentSelB == 0 || data.sComponentName == selectedComponentB);
+
+		if (bProductMatch && bComponentMatch)
+		{
+			m_ctrlListBLine.InsertItem(nIndexB, data.sDeviceName);
+			m_ctrlListBLine.SetItemText(nIndexB, 1, data.sComponentName);
+			m_ctrlListBLine.SetItemText(nIndexB, 2, data.sQuantity);
+			m_ctrlListBLine.SetItemText(nIndexB, 3, data.sDefective);
+			m_ctrlListBLine.SetItemText(nIndexB, 4, data.sTotal);
+			nIndexB++;
+		}
+	}
+	m_ctrlListBLine.SetRedraw(TRUE);
+	m_ctrlListBLine.Invalidate();
 }
 
 void CDataForm::OnBnClickedButtonAddAll()

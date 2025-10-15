@@ -264,6 +264,9 @@
     <ResourceCompile Include="ManufacturingSystemClient.rc" />
   </ItemGroup>
   <ItemGroup>
+    <Image Include="..\..\..\..\IDB_COMPANY_LOGO.bmp" />
+    <Image Include="..\..\..\..\IDB_COMPANY_LOGO.png" />
+    <Image Include="res\bitmap1.bmp" />
     <Image Include="res\classview.bmp" />
     <Image Include="res\classview_hc.bmp" />
     <Image Include="res\class_view.ico" />
