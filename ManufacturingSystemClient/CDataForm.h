@@ -17,6 +17,18 @@ struct CDataFormViewData
 	CString sTotal;         // 합계
 };
 
+// '파일 내보내기'를 위한 상세 데이터를 담을 구조체
+struct BasketData
+{
+	CString date;
+	CString line;
+	CString product;
+	CString component;
+	CString quantity;
+	CString defective;
+	CString total;
+};
+
 // CDataForm 대화 상자
 
 class CDataForm : public CDialogEx
@@ -58,6 +70,9 @@ private:
 	CStringArray m_originalBasketData; // '전송 바구니' 원본 데이터 저장용
 	HTREEITEM m_hUserSelectedItem; // 사용자가 '직접' 선택한 트리 아이템을 저장
 	bool m_bDialogInitialized; // 다이얼로그 초기화 완료 플래그
+
+	// 눈에 보이지 않는 '실제 데이터'를 저장할 바구니
+	std::vector<BasketData> m_basketItems;
 
 	// 필터링 기능에 필요한 멤버 변수
 	std::vector<CDataFormViewData> m_originalDataA;

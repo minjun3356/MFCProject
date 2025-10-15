@@ -30,5 +30,8 @@ public:
 
     // +++ 통신 시뮬레이션 함수 선언 (이 부분이 추가되었습니다) +++
     bool RequestData(const std::vector<CString>& items, CString& reason);
-    bool SendMail(const std::vector<CString>& items, const CString& toRecipient, CString& reason);
+//    bool SendMail(const std::vector<CString>& items, const CString& toRecipient, CString& reason);
+
+    bool SendMail(const CString& attachmentPath, const CString& toRecipient, CString& reason);
+
 };

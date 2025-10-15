@@ -558,18 +558,37 @@ void CDataForm::OnBnClickedButtonAddAll()
 		AfxMessageBox(_T("전송 바구니에 담을 날짜를 먼저 선택해주세요."));
 		return;
 	}
+	CString strDateText = GetFullPath(m_hUserSelectedItem);
 
-	CString strItemText = GetFullPath(m_hUserSelectedItem);
+	// 1. UI에는 요약 정보 하나만 표시하기 위해 기존 바구니 내용을 모두 비웁니다.
+	m_ctrlBasketList.DeleteAllItems();
+	m_basketItems.clear();
+
 	CString strBasketItem;
-
-	// '일' 단위를 선택했는지 여부와 상관없이 항상 '전체 데이터'로 표시합니다.
-	strBasketItem.Format(_T("[%s] 전체 데이터"), strItemText);
-
+	strBasketItem.Format(_T("[%s] 전체 데이터"), strDateText);
 	m_ctrlBasketList.InsertItem(0, strBasketItem);
 
-	UpdateOriginalBasketData();
+	// 2. 하지만 눈에 보이지 않는 m_basketItems 벡터에는 실제 모든 데이터를 저장합니다.
+	// A-Line의 모든 데이터를 m_basketItems에 추가
+	for (int i = 0; i < m_ctrlListALine.GetItemCount(); i++)
+	{
+		BasketData data = { strDateText, _T("A-Line"),
+							m_ctrlListALine.GetItemText(i, 0), m_ctrlListALine.GetItemText(i, 1),
+							m_ctrlListALine.GetItemText(i, 2), m_ctrlListALine.GetItemText(i, 3),
+							m_ctrlListALine.GetItemText(i, 4) };
+		m_basketItems.push_back(data);
+	}
+	// B-Line의 모든 데이터를 m_basketItems에 추가
+	for (int i = 0; i < m_ctrlListBLine.GetItemCount(); i++)
+	{
+		BasketData data = { strDateText, _T("B-Line"),
+							m_ctrlListBLine.GetItemText(i, 0), m_ctrlListBLine.GetItemText(i, 1),
+							m_ctrlListBLine.GetItemText(i, 2), m_ctrlListBLine.GetItemText(i, 3),
+							m_ctrlListBLine.GetItemText(i, 4) };
+		m_basketItems.push_back(data);
+	}
 
-	// 작업 완료 후, 트리 선택 상태를 초기화합니다.
+	UpdateOriginalBasketData();
 	m_ctrlDateTree.SelectItem(NULL);
 	m_hUserSelectedItem = NULL;
 }
@@ -615,13 +634,23 @@ void CDataForm::OnBnClickedButtonAddSelected()
 	{
 		if (m_ctrlListALine.GetCheck(i))
 		{
-			// 1. '생산품'(0번 컬럼)과 '생산 부품'(1번 컬럼) 텍스트를 모두 가져옵니다.
+			// 1. UI 리스트에 표시할 텍스트 만들기
 			CString strProductText = m_ctrlListALine.GetItemText(i, 0);
 			CString strComponentText = m_ctrlListALine.GetItemText(i, 1);
 			CString strBasketItem;
-			// 2. 두 정보를 조합하여 상세한 이름으로 만듭니다.
 			strBasketItem.Format(_T("[%s] A-Line %s (%s) 데이터"), strDateText, strProductText, strComponentText);
 			m_ctrlBasketList.InsertItem(0, strBasketItem);
+
+			// 2. '파일 내보내기'용 상세 데이터를 BasketData 구조체에 담아 m_basketItems 벡터에 저장
+			BasketData data;
+			data.date = strDateText;
+			data.line = _T("A-Line");
+			data.product = m_ctrlListALine.GetItemText(i, 0);
+			data.component = m_ctrlListALine.GetItemText(i, 1);
+			data.quantity = m_ctrlListALine.GetItemText(i, 2);
+			data.defective = m_ctrlListALine.GetItemText(i, 3);
+			data.total = m_ctrlListALine.GetItemText(i, 4);
+			m_basketItems.push_back(data);
 		}
 	}
 
@@ -630,13 +659,23 @@ void CDataForm::OnBnClickedButtonAddSelected()
 	{
 		if (m_ctrlListBLine.GetCheck(i))
 		{
-			// 1. '생산품'(0번 컬럼)과 '생산 부품'(1번 컬럼) 텍스트를 모두 가져옵니다.
+			// 1. UI 리스트에 표시할 텍스트 만들기
 			CString strProductText = m_ctrlListBLine.GetItemText(i, 0);
 			CString strComponentText = m_ctrlListBLine.GetItemText(i, 1);
 			CString strBasketItem;
-			// 2. 두 정보를 조합하여 상세한 이름으로 만듭니다.
 			strBasketItem.Format(_T("[%s] B-Line %s (%s) 데이터"), strDateText, strProductText, strComponentText);
 			m_ctrlBasketList.InsertItem(0, strBasketItem);
+
+			// 2. '파일 내보내기'용 상세 데이터를 BasketData 구조체에 담아 m_basketItems 벡터에 저장
+			BasketData data;
+			data.date = strDateText;
+			data.line = _T("B-Line");
+			data.product = m_ctrlListBLine.GetItemText(i, 0);
+			data.component = m_ctrlListBLine.GetItemText(i, 1);
+			data.quantity = m_ctrlListBLine.GetItemText(i, 2);
+			data.defective = m_ctrlListBLine.GetItemText(i, 3);
+			data.total = m_ctrlListBLine.GetItemText(i, 4);
+			m_basketItems.push_back(data);
 		}
 	}
 
@@ -679,36 +718,39 @@ void CDataForm::OnBnClickedButtonViewData()
 	}
 
 	m_ctrlBasketList.DeleteAllItems();
+
+	m_basketItems.clear(); // UI 바구니를 비울 때, 실제 데이터 벡터도 함께 비웁니다.
 }
 
 void CDataForm::OnBnClickedButtonSendMail()
 {
-	int nItemCount = m_ctrlBasketList.GetItemCount();
-	if (nItemCount == 0)
+	// 1. 파일 선택 대화상자를 열어 사용자에게 첨부할 파일을 선택하게 합니다.
+	//    (예: 방금 '파일로 내보내기'로 만든 ExportedData.csv 파일)
+	CString strFilter = _T("CSV 파일 (*.csv)|*.csv|모든 파일 (*.*)|*.*||");
+	CFileDialog fileDlg(TRUE, _T("csv"), NULL, OFN_FILEMUSTEXIST | OFN_HIDEREADONLY, strFilter, this);
+
+	// 사용자가 '취소'를 누르면 함수를 종료합니다.
+	if (fileDlg.DoModal() != IDOK)
 	{
-		AfxMessageBox(_T("전송할 항목을 먼저 바구니에 담아주세요."));
 		return;
 	}
+	// 선택한 파일의 전체 경로를 저장합니다.
+	CString strAttachmentPath = fileDlg.GetPathName();
 
-	// 1) 이메일 입력 다이얼로그 표시
+	// 2. 이메일 주소를 입력받는 대화상자를 엽니다.
 	CEmailDialog emailDlg;
-	if (emailDlg.DoModal() != IDOK) {
-		return; // 사용자가 취소
+	if (emailDlg.DoModal() != IDOK)
+	{
+		return; // 사용자가 '취소'를 누르면 함수를 종료합니다.
 	}
 
-	// 2) 바구니 항목 수집
-	std::vector<CString> mailItems;
-	mailItems.reserve(nItemCount);
-	for (int i = 0; i < nItemCount; i++)
-		mailItems.push_back(m_ctrlBasketList.GetItemText(i, 0));
-
-	// 3) 메일 전송
+	// 3. DataManager를 통해 메일 발송을 시도합니다.
 	CDataManager dataManager;
 	CString strReason;
-	if (dataManager.SendMail(mailItems, emailDlg.m_recipient, strReason))
+	// <<-- 중요: SendMail 함수에 '파일 경로'를 넘겨주도록 변경되었습니다. -->>
+	if (dataManager.SendMail(strAttachmentPath, emailDlg.m_recipient, strReason))
 	{
 		AfxMessageBox(_T("메일을 성공적으로 발송했습니다."));
-		m_ctrlBasketList.DeleteAllItems(); // 성공 시 비우기
 	}
 	else
 	{
@@ -717,13 +759,13 @@ void CDataForm::OnBnClickedButtonSendMail()
 		AfxMessageBox(strMessage);
 	}
 
-	// 4) 로그 출력(기존 유지)
+	// 4. 메인 윈도우의 로그 창에 작업 기록을 남깁니다.
 	CMainFrame* pMainFrame = (CMainFrame*)AfxGetMainWnd();
 	if (pMainFrame != nullptr)
 	{
 		COutputWnd* pOutputWnd = pMainFrame->GetOutputWnd();
 		if (pOutputWnd != nullptr)
-			pOutputWnd->AddLog(_T("메일 전송이 시도되었습니다."));
+			pOutputWnd->AddLog(_T("메일 전송이 시도되었습니다. 수신자: ") + emailDlg.m_recipient + _T(", 첨부파일: ") + strAttachmentPath);
 	}
 }
 
@@ -751,13 +793,26 @@ CString CDataForm::GetFullPath(HTREEITEM hItem)
 
 void CDataForm::OnBnClickedButtonDeleteSelected()
 {
+	// 리스트의 아래에서부터 위로 순회해야 인덱스가 꼬이지 않습니다.
 	for (int i = m_ctrlBasketList.GetItemCount() - 1; i >= 0; i--)
 	{
+		// 만약 현재 항목이 선택된 상태라면
 		if (m_ctrlBasketList.GetItemState(i, LVIS_SELECTED) == LVIS_SELECTED)
 		{
+			// 1. UI 리스트에서 해당 항목을 삭제합니다.
 			m_ctrlBasketList.DeleteItem(i);
+
+			// 2. m_basketItems 벡터에서도 같은 위치의 데이터를 삭제합니다.
+			//    (UI 리스트와 벡터는 항목이 추가된 순서가 역순이므로 인덱스 계산이 필요합니다)
+			int vector_index = m_basketItems.size() - 1 - i;
+			if (vector_index >= 0 && (size_t)vector_index < m_basketItems.size())
+			{
+				m_basketItems.erase(m_basketItems.begin() + vector_index);
+			}
 		}
 	}
+	// '전송 바구니' 원본 데이터도 갱신합니다 (검색 기능 때문)
+	UpdateOriginalBasketData();
 }
 
 void CDataForm::OnLvnKeydownBasketList(NMHDR* pNMHDR, LRESULT* pResult)
@@ -772,60 +827,61 @@ void CDataForm::OnLvnKeydownBasketList(NMHDR* pNMHDR, LRESULT* pResult)
 
 void CDataForm::OnBnClickedButtonExportFile()
 {
-	int nItemCount = m_ctrlBasketList.GetItemCount();
-	if (nItemCount == 0)
+	// 1. '진짜' 데이터 바구니(m_basketItems)가 비어있는지 확인합니다.
+	if (m_basketItems.empty())
 	{
-		AfxMessageBox(_T("내보낼 항목이 없습니다."));
+		AfxMessageBox(_T("내보낼 항목이 없습니다. 먼저 항목을 바구니에 담아주세요."));
 		return;
 	}
 
+	// 2. 파일 저장 대화상자를 엽니다. (기존 코드와 동일)
 	CString strFilter = _T("CSV 파일 (*.csv)|*.csv|모든 파일 (*.*)|*.*||");
 	CFileDialog dlg(FALSE, _T("csv"), _T("ExportedData.csv"), OFN_HIDEREADONLY | OFN_OVERWRITEPROMPT, strFilter, this);
 
-	if (dlg.DoModal() == IDOK)
+	if (dlg.DoModal() != IDOK)
 	{
-		CString strFilePath = dlg.GetPathName();
-		CFile file;
-		CMainFrame* pMainFrame = (CMainFrame*)AfxGetMainWnd();
+		return; // 사용자가 취소를 누르면 함수 종료
+	}
 
-		if (file.Open(strFilePath, CFile::modeCreate | CFile::modeWrite))
+	// 3. CSV 파일을 생성하고 데이터를 씁니다. (친구 코드의 핵심 로직)
+	CFile file;
+	if (file.Open(dlg.GetPathName(), CFile::modeCreate | CFile::modeWrite))
+	{
+		// 한글 깨짐 방지를 위한 BOM 추가
+		const unsigned char bom[] = { 0xEF, 0xBB, 0xBF };
+		file.Write(bom, sizeof(bom));
+
+		// CSV 파일의 헤더(첫 번째 줄)를 씁니다.
+		CString strHeaderLine = _T("날짜,라인,생산품,생산 부품,생산량,불량,합계\r\n");
+		CT2A utf8Header(strHeaderLine, CP_UTF8);
+		file.Write((LPCSTR)utf8Header, strlen((LPCSTR)utf8Header));
+
+		// m_basketItems 벡터에 저장된 모든 상세 데이터를 한 줄씩 CSV 형식으로 씁니다.
+		for (const auto& item : m_basketItems)
 		{
-			const unsigned char bom[] = { 0xEF, 0xBB, 0xBF };
-			file.Write(bom, sizeof(bom));
+			// 데이터에 포함될 수 있는 큰따옴표 처리 (CSV 규칙)
+			CString date = item.date; date.Replace(_T("\""), _T("\"\""));
+			CString product = item.product; product.Replace(_T("\""), _T("\"\""));
+			CString component = item.component; component.Replace(_T("\""), _T("\"\""));
 
-			for (int i = 0; i < nItemCount; i++)
-			{
-				CString strItem = m_ctrlBasketList.GetItemText(i, 0);
-				strItem += _T("\r\n");
+			CString strLine;
+			strLine.Format(_T("\"%s\",\"%s\",\"%s\",\"%s\",\"%s\",\"%s\",\"%s\"\r\n"),
+				date, item.line, product, component, item.quantity, item.defective, item.total);
 
-				CT2A utf8Str(strItem, CP_UTF8);
-
-				file.Write((LPCSTR)utf8Str, strlen((LPCSTR)utf8Str));
-			}
-			file.Close();
-
-			if (pMainFrame != nullptr)
-			{
-				COutputWnd* pOutputWnd = pMainFrame->GetOutputWnd();
-				if (pOutputWnd != nullptr)
-				{
-					pOutputWnd->AddLog(_T("파일 내보내기를 성공적으로 완료했습니다: ") + strFilePath);
-				}
-			}
-			m_ctrlBasketList.DeleteAllItems();
+			CT2A utf8Line(strLine, CP_UTF8);
+			file.Write((LPCSTR)utf8Line, strlen((LPCSTR)utf8Line));
 		}
-		else
-		{
-			if (pMainFrame != nullptr)
-			{
-				COutputWnd* pOutputWnd = pMainFrame->GetOutputWnd();
-				if (pOutputWnd != nullptr)
-				{
-					pOutputWnd->AddLog(_T("파일 내보내기에 실패했습니다. 파일을 쓸 수 없습니다."));
-				}
-			}
-			AfxMessageBox(_T("파일을 저장하는 데 실패했습니다."));
-		}
+
+		file.Close();
+
+		// 4. 작업 완료 후, UI 바구니와 실제 데이터 바구니를 모두 비웁니다.
+		m_ctrlBasketList.DeleteAllItems();
+		m_basketItems.clear();
+		AfxMessageBox(_T("CSV 파일 내보내기를 완료했으며, 요청 바구니를 비웠습니다."));
+	}
+	else
+	{
+		AfxMessageBox(_T("파일을 저장하는 데 실패했습니다."));
 	}
 }
 
