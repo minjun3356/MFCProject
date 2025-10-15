@@ -38,6 +38,7 @@ void CDataForm::DoDataExchange(CDataExchange* pDX)
 	DDX_Control(pDX, IDC_LIST_A_LINE, m_ctrlListALine);
 	DDX_Control(pDX, IDC_LIST_B_LINE, m_ctrlListBLine);
 	DDX_Control(pDX, IDC_BASKET_LIST, m_ctrlBasketList);
+	DDX_Control(pDX, IDC_EDIT_SEARCH, m_ctrlEditSearch);
 }
 
 // <<< 메시지 맵 수정 >>>
@@ -54,6 +55,8 @@ BEGIN_MESSAGE_MAP(CDataForm, CDialogEx)
 	ON_NOTIFY(LVN_COLUMNCLICK, IDC_LIST_B_LINE, &CDataForm::OnLvnColumnClickListBLine)
 	ON_BN_CLICKED(IDC_BUTTON_USER_SELECT, &CDataForm::OnBnClickedButtonUserSelect)
 	ON_BN_CLICKED(IDC_BUTTON_FACTORY_CONTROL, &CDataForm::OnBnClickedButtonFactoryControl)
+	ON_EN_CHANGE(IDC_EDIT_SEARCH, &CDataForm::OnEnChangeEditSearch)
+	ON_NOTIFY(NM_CUSTOMDRAW, IDC_BASKET_LIST, &CDataForm::OnNMCustomdrawBasketList)
 END_MESSAGE_MAP()
 
 // CDataForm 메시지 처리기 (OnInitDialog 부터 GetFullPath 까지의 코드는 이전과 동일)
@@ -61,6 +64,8 @@ END_MESSAGE_MAP()
 BOOL CDataForm::OnInitDialog()
 {
 	CDialogEx::OnInitDialog();
+
+	m_ctrlEditSearch.SetCueBanner(_T("ex) [2025년] 전체 데이터"));
 
 	srand((unsigned int)time(NULL));
 
@@ -102,6 +107,19 @@ BOOL CDataForm::OnInitDialog()
 	SetProductViewColumns();
 
 	return TRUE;
+}
+
+void CDataForm::UpdateOriginalBasketData()
+{
+	// 기존 원본 데이터를 모두 지웁니다.
+	m_originalBasketData.RemoveAll();
+
+	// m_ctrlBasketList의 모든 아이템을 순회하며 원본 데이터 배열에 추가합니다.
+	for (int i = 0; i < m_ctrlBasketList.GetItemCount(); i++)
+	{
+		// 0번째 열의 텍스트를 가져와 원본 데이터 배열에 저장합니다.
+		m_originalBasketData.Add(m_ctrlBasketList.GetItemText(i, 0));
+	}
 }
 
 void CDataForm::SetProductViewColumns()
@@ -388,6 +406,8 @@ void CDataForm::OnBnClickedButtonAddAll()
 	CString strBasketItem;
 	strBasketItem.Format(_T("[%s] 전체 데이터"), strItemText);
 	m_ctrlBasketList.InsertItem(0, strBasketItem);
+
+	UpdateOriginalBasketData();
 }
 
 void CDataForm::OnBnClickedButtonAddSelected()
@@ -409,6 +429,7 @@ void CDataForm::OnBnClickedButtonAddSelected()
 			strBasketItem.Format(_T("[%s] A-Line %s 데이터"), strDateText, strProductText);
 			m_ctrlBasketList.InsertItem(0, strBasketItem);
 		}
+		UpdateOriginalBasketData();
 	}
 
 	for (int i = 0; i < m_ctrlListBLine.GetItemCount(); i++)
@@ -420,6 +441,7 @@ void CDataForm::OnBnClickedButtonAddSelected()
 			strBasketItem.Format(_T("[%s] B-Line %s 데이터"), strDateText, strProductText);
 			m_ctrlBasketList.InsertItem(0, strBasketItem);
 		}
+		UpdateOriginalBasketData();
 	}
 }
 
@@ -806,4 +828,120 @@ void CDataForm::OnBnClickedButtonFactoryControl()
 			db.Close();
 	}
 
+}
+
+void CDataForm::OnEnChangeEditSearch()
+{
+	CString searchText;
+	m_ctrlEditSearch.GetWindowText(searchText);
+
+	// 화면 업데이트를 잠시 멈춰 깜빡임을 방지합니다.
+	m_ctrlBasketList.SetRedraw(FALSE);
+
+	// '전송 바구니' 리스트를 모두 비웁니다.
+	m_ctrlBasketList.DeleteAllItems();
+
+	// 검색어가 비어있으면 원본 데이터로 전체 복구합니다.
+	if (searchText.IsEmpty())
+	{
+		for (INT_PTR i = 0; i < m_originalBasketData.GetSize(); i++)
+		{
+			m_ctrlBasketList.InsertItem(i, m_originalBasketData.GetAt(i));
+		}
+	}
+	else // 검색어가 있으면 필터링을 수행합니다.
+	{
+		CString lowerSearchText = searchText;
+		lowerSearchText.MakeLower();
+
+		int nFilteredItemIndex = 0;
+		for (INT_PTR i = 0; i < m_originalBasketData.GetSize(); i++)
+		{
+			CString originalText = m_originalBasketData.GetAt(i);
+			CString lowerOriginalText = originalText;
+			lowerOriginalText.MakeLower();
+
+			if (lowerOriginalText.Find(lowerSearchText) != -1)
+			{
+				m_ctrlBasketList.InsertItem(nFilteredItemIndex++, originalText);
+			}
+		}
+	}
+
+	// 화면 업데이트를 다시 시작하고, 변경된 내용을 그리도록 합니다.
+	m_ctrlBasketList.SetRedraw(TRUE);
+	m_ctrlBasketList.Invalidate();
+}
+
+void CDataForm::OnNMCustomdrawBasketList(NMHDR* pNMHDR, LRESULT* pResult)
+{
+	LPNMCUSTOMDRAW pNMCD = reinterpret_cast<LPNMCUSTOMDRAW>(pNMHDR);
+	*pResult = CDRF_DODEFAULT;
+
+	if (pNMCD->dwDrawStage == CDDS_PREPAINT)
+	{
+		*pResult = CDRF_NOTIFYITEMDRAW;
+	}
+	else if (pNMCD->dwDrawStage == CDDS_ITEMPREPAINT)
+	{
+		*pResult = CDRF_NOTIFYSUBITEMDRAW;
+	}
+	else if (pNMCD->dwDrawStage == (CDDS_ITEMPREPAINT | CDDS_SUBITEM))
+	{
+		NMLVCUSTOMDRAW* pLVCD = reinterpret_cast<NMLVCUSTOMDRAW*>(pNMHDR);
+
+		CString searchText;
+		m_ctrlEditSearch.GetWindowText(searchText);
+
+		if (!searchText.IsEmpty())
+		{
+			CDC* pDC = CDC::FromHandle(pLVCD->nmcd.hdc);
+			CRect rcItem;
+			m_ctrlBasketList.GetSubItemRect(pLVCD->nmcd.dwItemSpec, pLVCD->iSubItem, LVIR_LABEL, rcItem);
+
+			// 원본 텍스트를 가져옵니다.
+			CString itemText = m_ctrlBasketList.GetItemText(pLVCD->nmcd.dwItemSpec, pLVCD->iSubItem);
+
+			// 대소문자 구분 없이 검색어 위치를 찾습니다.
+			CString lowerItemText = itemText;
+			CString lowerSearchText = searchText;
+			lowerItemText.MakeLower();
+			lowerSearchText.MakeLower();
+
+			int findPos = lowerItemText.Find(lowerSearchText);
+
+			if (findPos != -1)
+			{
+				// 텍스트를 세 부분으로 나눕니다: 검색어 앞, 검색어, 검색어 뒤
+				CString strBefore = itemText.Left(findPos);
+				CString strHighlight = itemText.Mid(findPos, searchText.GetLength());
+				CString strAfter = itemText.Mid(findPos + searchText.GetLength());
+
+				// 텍스트를 그리기 전에 배경을 먼저 지워줍니다 (겹침 방지)
+				pDC->FillSolidRect(&rcItem, pLVCD->clrTextBk);
+
+				// 1. 검색어 앞부분을 기본 색상으로 그립니다.
+				pDC->SetTextColor(pLVCD->clrText);
+				pDC->DrawText(strBefore, &rcItem, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+				// 2. 검색어 부분을 하이라이트 색상으로 그립니다.
+				//    먼저, 앞에서 그린 텍스트의 가로 크기만큼 시작 위치를 오른쪽으로 옮깁니다.
+				CSize sizeBefore = pDC->GetTextExtent(strBefore);
+				rcItem.left += sizeBefore.cx;
+				pDC->SetTextColor(RGB(255, 0, 0)); // 빨간색
+				pDC->DrawText(strHighlight, &rcItem, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+				// 3. 검색어 뒷부분을 다시 기본 색상으로 그립니다.
+				//    하이라이트된 텍스트의 가로 크기만큼 시작 위치를 다시 오른쪽으로 옮깁니다.
+				CSize sizeHighlight = pDC->GetTextExtent(strHighlight);
+				rcItem.left += sizeHighlight.cx;
+				pDC->SetTextColor(pLVCD->clrText);
+				pDC->DrawText(strAfter, &rcItem, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+				*pResult = CDRF_SKIPDEFAULT; // 직접 그렸으므로 기본 그리기는 건너뜁니다.
+				return;
+			}
+		}
+		*pResult = CDRF_DODEFAULT;
+	}
 }

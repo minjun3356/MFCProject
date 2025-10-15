@@ -1,6 +1,8 @@
+// CDataForm.h
 #pragma once
 
 #include "ManufacturingSystemClientDoc.h"
+#include <afxcoll.h> // CStringArray를 사용하기 위해 추가
 
 // CDataForm 대화 상자
 
@@ -11,8 +13,6 @@ class CDataForm : public CDialogEx
 public:
 	CDataForm(CWnd* pParent = nullptr);   // 표준 생성자입니다.
 	virtual ~CDataForm();
-
-
 
 	// 대화 상자 데이터입니다.
 #ifdef AFX_DESIGN_TIME
@@ -32,11 +32,16 @@ private:
 	CListCtrl m_ctrlListBLine;
 	CListCtrl m_ctrlBasketList;
 
+	// --- 검색 기능에 필요한 멤버 변수 ---
+	CEdit m_ctrlEditSearch;       // IDC_EDIT_SEARCH 컨트롤 변수
+	CStringArray m_originalBasketData; // '전송 바구니' 원본 데이터 저장용
+
 	// 헬퍼 함수
 	CString GetFullPath(HTREEITEM hItem);
 	void UpdateDataView(HTREEITEM hSelectedItem);
 	void SetProductViewColumns();
 	void SetSummaryViewColumns(CString strHeader);
+	void UpdateOriginalBasketData(); // <<-- 이 함수 선언이 추가되었습니다.
 
 	// --- 정렬 관련 멤버 변수 추가 ---
 	int m_nSortColumnA;
@@ -46,7 +51,6 @@ private:
 
 	// --- 정렬에 사용될 static 콜백 함수 ---
 	static int CALLBACK CompareFunc(LPARAM lParam1, LPARAM lParam2, LPARAM lParamSort);
-
 
 public:
 	// 메시지 맵 함수
@@ -63,4 +67,6 @@ public:
 	afx_msg void OnLvnColumnClickListBLine(NMHDR* pNMHDR, LRESULT* pResult);
 	afx_msg void OnBnClickedButtonUserSelect();
 	afx_msg void OnBnClickedButtonFactoryControl();
+	afx_msg void OnEnChangeEditSearch();
+	afx_msg void OnNMCustomdrawBasketList(NMHDR* pNMHDR, LRESULT* pResult);
 };
