@@ -35,6 +35,8 @@ private:
 	// --- 검색 기능에 필요한 멤버 변수 ---
 	CEdit m_ctrlEditSearch;       // IDC_EDIT_SEARCH 컨트롤 변수
 	CStringArray m_originalBasketData; // '전송 바구니' 원본 데이터 저장용
+	HTREEITEM m_hUserSelectedItem; // 사용자가 '직접' 선택한 트리 아이템을 저장
+	bool m_bDialogInitialized; // 다이얼로그 초기화 완료 플래그
 
 	// 헬퍼 함수
 	CString GetFullPath(HTREEITEM hItem);

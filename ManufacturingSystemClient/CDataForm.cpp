@@ -25,6 +25,9 @@ CDataForm::CDataForm(CWnd* pParent /*=nullptr*/)
 	m_bSortAscendingA = true;
 	m_nSortColumnB = -1;
 	m_bSortAscendingB = true;
+
+	m_hUserSelectedItem = NULL; // 선택된 아이템 핸들을 NULL로 초기화
+			// m_bDialogInitialized = false; // 초기화 플래그를 false로 설정
 }
 
 CDataForm::~CDataForm()
@@ -75,18 +78,14 @@ BOOL CDataForm::OnInitDialog()
 	m_ctrlDateTree.InsertItem(_T("15일"), h2024_8);
 	m_ctrlDateTree.InsertItem(_T("16일"), h2024_8);
 
-	// CDataForm::OnInitDialog() 함수 내부
-
 	HTREEITEM h2025 = m_ctrlDateTree.InsertItem(_T("2025년"));
 
-	// 9월 날짜 변경
 	HTREEITEM h2025_9 = m_ctrlDateTree.InsertItem(_T("9월"), h2025);
 	m_ctrlDateTree.InsertItem(_T("27일"), h2025_9);
 	m_ctrlDateTree.InsertItem(_T("28일"), h2025_9);
 	m_ctrlDateTree.InsertItem(_T("29일"), h2025_9);
 	m_ctrlDateTree.InsertItem(_T("30일"), h2025_9);
 
-	// 10월 날짜 변경
 	HTREEITEM h2025_10 = m_ctrlDateTree.InsertItem(_T("10월"), h2025);
 	m_ctrlDateTree.InsertItem(_T("1일"), h2025_10);
 	m_ctrlDateTree.InsertItem(_T("2일"), h2025_10);
@@ -105,6 +104,9 @@ BOOL CDataForm::OnInitDialog()
 	m_ctrlBasketList.InsertColumn(0, _T("요청 항목"), LVCFMT_LEFT, 320);
 
 	SetProductViewColumns();
+
+			// 모든 초기화가 끝난 후, 트리 컨트롤의 자동 선택을 해제합니다.
+			//m_ctrlDateTree.SelectItem(NULL);
 
 	return TRUE;
 }
@@ -169,13 +171,20 @@ void CDataForm::OnTvnSelchangedDateTree(NMHDR* pNMHDR, LRESULT* pResult)
 	LPNMTREEVIEW pNMTreeView = reinterpret_cast<LPNMTREEVIEW>(pNMHDR);
 	*pResult = 0;
 
+	// 사용자가 선택한 아이템을 멤버 변수에 저장합니다.
+	if ((pNMTreeView->action & TVC_BYMOUSE) || (pNMTreeView->action & TVC_BYKEYBOARD))
+	{
+		// 사용자가 선택한 아이템을 멤버 변수에 저장합니다.
+		m_hUserSelectedItem = pNMTreeView->itemNew.hItem;
+	}
+
+	if (m_hUserSelectedItem == NULL) return;
+
 	m_ctrlListALine.DeleteAllItems();
 	m_ctrlListBLine.DeleteAllItems();
 
-	HTREEITEM hSelectedItem = m_ctrlDateTree.GetSelectedItem();
-	if (hSelectedItem == NULL) return;
-
-	UpdateDataView(hSelectedItem);
+	// GetSelectedItem() 대신 멤버 변수를 사용합니다.
+	UpdateDataView(m_hUserSelectedItem);
 }
 
 void CDataForm::UpdateDataView(HTREEITEM hSelectedItem)
@@ -396,52 +405,103 @@ void CDataForm::UpdateDataView(HTREEITEM hSelectedItem)
 
 void CDataForm::OnBnClickedButtonAddAll()
 {
-	HTREEITEM hSelectedItem = m_ctrlDateTree.GetSelectedItem();
-	if (hSelectedItem == NULL)
+	if (m_hUserSelectedItem == NULL)
 	{
-		AfxMessageBox(_T("먼저 기간을 선택해주세요."));
+		AfxMessageBox(_T("전송 바구니에 담을 날짜를 먼저 선택해주세요."));
 		return;
 	}
-	CString strItemText = GetFullPath(hSelectedItem);
+
+	CString strItemText = GetFullPath(m_hUserSelectedItem);
 	CString strBasketItem;
+
+	// '일' 단위를 선택했는지 여부와 상관없이 항상 '전체 데이터'로 표시합니다.
 	strBasketItem.Format(_T("[%s] 전체 데이터"), strItemText);
+
 	m_ctrlBasketList.InsertItem(0, strBasketItem);
 
 	UpdateOriginalBasketData();
+
+	// 작업 완료 후, 트리 선택 상태를 초기화합니다.
+	m_ctrlDateTree.SelectItem(NULL);
+	m_hUserSelectedItem = NULL;
 }
 
 void CDataForm::OnBnClickedButtonAddSelected()
 {
-	HTREEITEM hSelectedItem = m_ctrlDateTree.GetSelectedItem();
-	if (hSelectedItem == NULL)
+	if (m_hUserSelectedItem == NULL)
 	{
-		AfxMessageBox(_T("먼저 기간을 선택해주세요."));
+		AfxMessageBox(_T("먼저 왼쪽 트리에서 기간을 선택해주세요."));
 		return;
 	}
-	CString strDateText = GetFullPath(hSelectedItem);
 
+	bool bIsAnyItemSelected = false;
 	for (int i = 0; i < m_ctrlListALine.GetItemCount(); i++)
 	{
 		if (m_ctrlListALine.GetCheck(i))
 		{
-			CString strProductText = m_ctrlListALine.GetItemText(i, 0);
-			CString strBasketItem;
-			strBasketItem.Format(_T("[%s] A-Line %s 데이터"), strDateText, strProductText);
-			m_ctrlBasketList.InsertItem(0, strBasketItem);
+			bIsAnyItemSelected = true;
+			break;
 		}
-		UpdateOriginalBasketData();
+	}
+	if (!bIsAnyItemSelected)
+	{
+		for (int i = 0; i < m_ctrlListBLine.GetItemCount(); i++)
+		{
+			if (m_ctrlListBLine.GetCheck(i))
+			{
+				bIsAnyItemSelected = true;
+				break;
+			}
+		}
+	}
+	if (!bIsAnyItemSelected)
+	{
+		AfxMessageBox(_T("전송 바구니에 담을 항목을 체크박스로 선택해주세요."));
+		return;
 	}
 
+	CString strDateText = GetFullPath(m_hUserSelectedItem);
+
+	// A-Line 처리
+	for (int i = 0; i < m_ctrlListALine.GetItemCount(); i++)
+	{
+		if (m_ctrlListALine.GetCheck(i))
+		{
+			// 1. '생산품'(0번 컬럼)과 '생산 부품'(1번 컬럼) 텍스트를 모두 가져옵니다.
+			CString strProductText = m_ctrlListALine.GetItemText(i, 0);
+			CString strComponentText = m_ctrlListALine.GetItemText(i, 1);
+			CString strBasketItem;
+			// 2. 두 정보를 조합하여 상세한 이름으로 만듭니다.
+			strBasketItem.Format(_T("[%s] A-Line %s (%s) 데이터"), strDateText, strProductText, strComponentText);
+			m_ctrlBasketList.InsertItem(0, strBasketItem);
+		}
+	}
+
+	// B-Line 처리
 	for (int i = 0; i < m_ctrlListBLine.GetItemCount(); i++)
 	{
 		if (m_ctrlListBLine.GetCheck(i))
 		{
+			// 1. '생산품'(0번 컬럼)과 '생산 부품'(1번 컬럼) 텍스트를 모두 가져옵니다.
 			CString strProductText = m_ctrlListBLine.GetItemText(i, 0);
+			CString strComponentText = m_ctrlListBLine.GetItemText(i, 1);
 			CString strBasketItem;
-			strBasketItem.Format(_T("[%s] B-Line %s 데이터"), strDateText, strProductText);
+			// 2. 두 정보를 조합하여 상세한 이름으로 만듭니다.
+			strBasketItem.Format(_T("[%s] B-Line %s (%s) 데이터"), strDateText, strProductText, strComponentText);
 			m_ctrlBasketList.InsertItem(0, strBasketItem);
 		}
-		UpdateOriginalBasketData();
+	}
+
+	UpdateOriginalBasketData();
+
+	// 체크박스 해제
+	for (int i = 0; i < m_ctrlListALine.GetItemCount(); i++)
+	{
+		m_ctrlListALine.SetCheck(i, FALSE);
+	}
+	for (int i = 0; i < m_ctrlListBLine.GetItemCount(); i++)
+	{
+		m_ctrlListBLine.SetCheck(i, FALSE);
 	}
 }
 
@@ -875,73 +935,87 @@ void CDataForm::OnEnChangeEditSearch()
 
 void CDataForm::OnNMCustomdrawBasketList(NMHDR* pNMHDR, LRESULT* pResult)
 {
-	LPNMCUSTOMDRAW pNMCD = reinterpret_cast<LPNMCUSTOMDRAW>(pNMHDR);
+	NMLVCUSTOMDRAW* pLVCD = reinterpret_cast<NMLVCUSTOMDRAW*>(pNMHDR);
 	*pResult = CDRF_DODEFAULT;
 
-	if (pNMCD->dwDrawStage == CDDS_PREPAINT)
+	if (pLVCD->nmcd.dwDrawStage == CDDS_PREPAINT)
 	{
 		*pResult = CDRF_NOTIFYITEMDRAW;
 	}
-	else if (pNMCD->dwDrawStage == CDDS_ITEMPREPAINT)
+	else if (pLVCD->nmcd.dwDrawStage == CDDS_ITEMPREPAINT)
 	{
 		*pResult = CDRF_NOTIFYSUBITEMDRAW;
 	}
-	else if (pNMCD->dwDrawStage == (CDDS_ITEMPREPAINT | CDDS_SUBITEM))
+	else if (pLVCD->nmcd.dwDrawStage == (CDDS_ITEMPREPAINT | CDDS_SUBITEM))
 	{
-		NMLVCUSTOMDRAW* pLVCD = reinterpret_cast<NMLVCUSTOMDRAW*>(pNMHDR);
+		CDC* pDC = CDC::FromHandle(pLVCD->nmcd.hdc);
+		CRect rcItem;
+		m_ctrlBasketList.GetSubItemRect(pLVCD->nmcd.dwItemSpec, pLVCD->iSubItem, LVIR_LABEL, rcItem);
+
+		// 배경을 항상 흰색으로 칠합니다.
+		pDC->FillSolidRect(&rcItem, RGB(255, 255, 255));
+		pDC->SetBkMode(TRANSPARENT);
 
 		CString searchText;
 		m_ctrlEditSearch.GetWindowText(searchText);
+		CString itemText = m_ctrlBasketList.GetItemText(pLVCD->nmcd.dwItemSpec, pLVCD->iSubItem);
 
+		// 검색어가 있을 경우에만 하이라이팅 처리
 		if (!searchText.IsEmpty())
 		{
-			CDC* pDC = CDC::FromHandle(pLVCD->nmcd.hdc);
-			CRect rcItem;
-			m_ctrlBasketList.GetSubItemRect(pLVCD->nmcd.dwItemSpec, pLVCD->iSubItem, LVIR_LABEL, rcItem);
-
-			// 원본 텍스트를 가져옵니다.
-			CString itemText = m_ctrlBasketList.GetItemText(pLVCD->nmcd.dwItemSpec, pLVCD->iSubItem);
-
-			// 대소문자 구분 없이 검색어 위치를 찾습니다.
 			CString lowerItemText = itemText;
 			CString lowerSearchText = searchText;
 			lowerItemText.MakeLower();
 			lowerSearchText.MakeLower();
-
 			int findPos = lowerItemText.Find(lowerSearchText);
 
 			if (findPos != -1)
 			{
-				// 텍스트를 세 부분으로 나눕니다: 검색어 앞, 검색어, 검색어 뒤
 				CString strBefore = itemText.Left(findPos);
 				CString strHighlight = itemText.Mid(findPos, searchText.GetLength());
 				CString strAfter = itemText.Mid(findPos + searchText.GetLength());
 
-				// 텍스트를 그리기 전에 배경을 먼저 지워줍니다 (겹침 방지)
-				pDC->FillSolidRect(&rcItem, pLVCD->clrTextBk);
-
-				// 1. 검색어 앞부분을 기본 색상으로 그립니다.
-				pDC->SetTextColor(pLVCD->clrText);
+				pDC->SetTextColor(m_ctrlBasketList.GetTextColor());
 				pDC->DrawText(strBefore, &rcItem, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
-				// 2. 검색어 부분을 하이라이트 색상으로 그립니다.
-				//    먼저, 앞에서 그린 텍스트의 가로 크기만큼 시작 위치를 오른쪽으로 옮깁니다.
 				CSize sizeBefore = pDC->GetTextExtent(strBefore);
 				rcItem.left += sizeBefore.cx;
-				pDC->SetTextColor(RGB(255, 0, 0)); // 빨간색
+				pDC->SetTextColor(RGB(0, 0, 255));
 				pDC->DrawText(strHighlight, &rcItem, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
-				// 3. 검색어 뒷부분을 다시 기본 색상으로 그립니다.
-				//    하이라이트된 텍스트의 가로 크기만큼 시작 위치를 다시 오른쪽으로 옮깁니다.
 				CSize sizeHighlight = pDC->GetTextExtent(strHighlight);
 				rcItem.left += sizeHighlight.cx;
-				pDC->SetTextColor(pLVCD->clrText);
+				pDC->SetTextColor(m_ctrlBasketList.GetTextColor());
 				pDC->DrawText(strAfter, &rcItem, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
-				*pResult = CDRF_SKIPDEFAULT; // 직접 그렸으므로 기본 그리기는 건너뜁니다.
-				return;
+				*pResult = CDRF_SKIPDEFAULT;
+			}
+			else
+			{
+				pDC->SetTextColor(m_ctrlBasketList.GetTextColor());
+				pDC->DrawText(itemText, &rcItem, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+				*pResult = CDRF_SKIPDEFAULT;
 			}
 		}
-		*pResult = CDRF_DODEFAULT;
+		else
+		{
+			pDC->SetTextColor(m_ctrlBasketList.GetTextColor());
+			pDC->DrawText(itemText, &rcItem, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+			*pResult = CDRF_SKIPDEFAULT;
+		}
+
+		// <<-- 수정된 부분 시작 -->>
+		// 현재 아이템이 포커스(선택)를 가지고 있다면, 점선 테두리를 그립니다.
+		if (pLVCD->nmcd.uItemState & CDIS_FOCUS)
+		{
+			// 첫 번째 칸(Subitem 0)을 그릴 때만 전체 행에 대한 테두리를 한 번 그려줍니다.
+			if (pLVCD->iSubItem == 0)
+			{
+				CRect rcFocus;
+				// GetItemRect를 사용하여 '전체 행'의 영역을 가져옵니다.
+				m_ctrlBasketList.GetItemRect(pLVCD->nmcd.dwItemSpec, &rcFocus, LVIR_BOUNDS);
+				pDC->DrawFocusRect(&rcFocus);
+			}
+		}
 	}
 }
