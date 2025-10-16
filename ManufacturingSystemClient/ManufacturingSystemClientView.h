@@ -2,6 +2,7 @@
 
 #include "CDataForm.h"
 #include "CGraphForm.h"
+#include "CMonitoringForm.h" // <<< 새로 추가
 #include "ManufacturingSystemClientDoc.h"
 
 class CManufacturingSystemClientView : public CFormView
@@ -34,6 +35,7 @@ protected:
 	CTabCtrl m_wndTab;
 	CDataForm* m_pDataForm;
 	CGraphForm* m_pGraphForm;
+	CMonitoringForm* m_pMonitoringForm; // <<< 새로 추가
 
 protected:
 	afx_msg void OnSize(UINT nType, int cx, int cy);

@@ -25,6 +25,7 @@ CManufacturingSystemClientView::CManufacturingSystemClientView() noexcept
 {
 	m_pDataForm = nullptr;
 	m_pGraphForm = nullptr;
+	m_pMonitoringForm = nullptr; // <<< 초기화 추가
 }
 
 CManufacturingSystemClientView::~CManufacturingSystemClientView()
@@ -46,6 +47,7 @@ void CManufacturingSystemClientView::OnInitialUpdate()
 	// 탭 컨트롤에 탭 이름 추가
 	m_wndTab.InsertItem(0, _T("데이터 조회"));
 	m_wndTab.InsertItem(1, _T("그래프 조회"));
+	m_wndTab.InsertItem(2, _T("실시간 모니터링")); // <<< 탭 추가
 
 	// 탭 영역에 맞게 윈도우 크기를 가져옵니다.
 	CRect rect;
@@ -63,6 +65,12 @@ void CManufacturingSystemClientView::OnInitialUpdate()
 	m_pGraphForm->Create(IDD_GRAPH_FORM, &m_wndTab);
 	m_pGraphForm->MoveWindow(&rect);
 	m_pGraphForm->ShowWindow(SW_HIDE); // 처음에는 숨겨둡니다.
+
+	// --- 모니터링 폼 생성 추가 ---
+	m_pMonitoringForm = new CMonitoringForm();
+	m_pMonitoringForm->Create(IDD_MONITORING_FORM, &m_wndTab);
+	m_pMonitoringForm->MoveWindow(&rect);
+	m_pMonitoringForm->ShowWindow(SW_HIDE);
 }
 
 // CManufacturingSystemClientView 진단
@@ -102,6 +110,7 @@ void CManufacturingSystemClientView::OnSize(UINT nType, int cx, int cy)
 			m_pDataForm->MoveWindow(&rect);
 		if (m_pGraphForm && m_pGraphForm->GetSafeHwnd())
 			m_pGraphForm->MoveWindow(&rect);
+		if (m_pMonitoringForm && m_pMonitoringForm->GetSafeHwnd()) m_pMonitoringForm->MoveWindow(&rect); // <<< 추가
 	}
 }
 
@@ -110,16 +119,13 @@ void CManufacturingSystemClientView::OnTcnSelchangeMainTab(NMHDR* pNMHDR, LRESUL
 {
 	int nIndex = m_wndTab.GetCurSel();
 
-	// 선택된 탭에 따라 해당 Form을 보여주고 나머지는 숨깁니다.
-	if (nIndex == 0)
-	{
-		m_pDataForm->ShowWindow(SW_SHOW);
-		m_pGraphForm->ShowWindow(SW_HIDE);
-	}
-	else if (nIndex == 1)
-	{
-		m_pDataForm->ShowWindow(SW_HIDE);
-		m_pGraphForm->ShowWindow(SW_SHOW);
-	}
+	if (m_pDataForm) m_pDataForm->ShowWindow(SW_HIDE);
+	if (m_pGraphForm) m_pGraphForm->ShowWindow(SW_HIDE);
+	if (m_pMonitoringForm) m_pMonitoringForm->ShowWindow(SW_HIDE);
+
+	if (nIndex == 0 && m_pDataForm) m_pDataForm->ShowWindow(SW_SHOW);
+	else if (nIndex == 1 && m_pGraphForm) m_pGraphForm->ShowWindow(SW_SHOW);
+	else if (nIndex == 2 && m_pMonitoringForm) m_pMonitoringForm->ShowWindow(SW_SHOW);
+
 	*pResult = 0;
 }

@@ -93,6 +93,9 @@
     <ClInclude Include="CFactoryControlDlg.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
+    <ClInclude Include="CMonitoringForm.h">
+      <Filter>헤더 파일</Filter>
+    </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="ManufacturingSystemClient.cpp">
@@ -162,6 +165,9 @@
       <Filter>소스 파일</Filter>
     </ClCompile>
     <ClCompile Include="CFactoryControlDlg.cpp">
+      <Filter>소스 파일</Filter>
+    </ClCompile>
+    <ClCompile Include="CMonitoringForm.cpp">
       <Filter>소스 파일</Filter>
     </ClCompile>
   </ItemGroup>

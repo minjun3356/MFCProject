@@ -92,6 +92,8 @@
 #define IDD_FACTORY_CONTROL             320
 #define IDB_PNG1                        322
 #define IDB_BITMAP1                     326
+#define IDD_DIALOG1                     327
+#define IDD_MONITORING_FORM             327
 #define IDC_DATE_TREE                   1000
 #define IDC_LIST_A_LINE                 1001
 #define IDC_LIST_B_LINE                 1002
@@ -138,14 +140,15 @@
 #define IDC_COMBO_B_COMPONENT           1027
 #define IDC_STATIC_LOGO                 1028
 #define IDB_COMPANY_LOGO                1028
+#define IDC_PICTURE_STREAM              1029
 
 // Next default values for new objects
 // 
 #ifdef APSTUDIO_INVOKED
 #ifndef APSTUDIO_READONLY_SYMBOLS
-#define _APS_NEXT_RESOURCE_VALUE        327
+#define _APS_NEXT_RESOURCE_VALUE        329
 #define _APS_NEXT_COMMAND_VALUE         32771
-#define _APS_NEXT_CONTROL_VALUE         1029
+#define _APS_NEXT_CONTROL_VALUE         1030
 #define _APS_NEXT_SYMED_VALUE           310
 #endif
 #endif
