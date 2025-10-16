@@ -560,15 +560,16 @@ void CDataForm::OnBnClickedButtonAddAll()
 	}
 	CString strDateText = GetFullPath(m_hUserSelectedItem);
 
-	// 1. UI에는 요약 정보 하나만 표시하기 위해 기존 바구니 내용을 모두 비웁니다.
-	m_ctrlBasketList.DeleteAllItems();
-	m_basketItems.clear();
+	// <<-- 수정: 기존 내용을 지우는 코드를 삭제했습니다! -->>
+	// m_ctrlBasketList.DeleteAllItems();  <-- 삭제
+	// m_basketItems.clear();              <-- 삭제
 
+	// 1. UI 리스트에는 새로운 요약 정보를 '추가'합니다.
 	CString strBasketItem;
 	strBasketItem.Format(_T("[%s] 전체 데이터"), strDateText);
 	m_ctrlBasketList.InsertItem(0, strBasketItem);
 
-	// 2. 하지만 눈에 보이지 않는 m_basketItems 벡터에는 실제 모든 데이터를 저장합니다.
+	// 2. 눈에 보이지 않는 m_basketItems 벡터에도 실제 모든 데이터를 '추가'합니다.
 	// A-Line의 모든 데이터를 m_basketItems에 추가
 	for (int i = 0; i < m_ctrlListALine.GetItemCount(); i++)
 	{
