@@ -14,6 +14,7 @@
 #include "CFactoryControlDlg.h"
 #include <set> // 중복 없는 카테고리를 뽑기 위해 추가
 #include <algorithm>
+#include <map>
 
 // CDataForm 대화 상자
 
@@ -204,169 +205,354 @@ void CDataForm::OnTvnSelchangedDateTree(NMHDR* pNMHDR, LRESULT* pResult)
 
 void CDataForm::UpdateDataView(HTREEITEM hSelectedItem)
 {
-	// 1. 트리에서 선택된 아이템의 년/월/일 정보를 가져오는 부분 (기존과 동일)
 	HTREEITEM hParent = m_ctrlDateTree.GetParentItem(hSelectedItem);
 	HTREEITEM hGrandParent = (hParent != NULL) ? m_ctrlDateTree.GetParentItem(hParent) : NULL;
 
-	int nYear, nMonth, nDay;
-	CString strValue;
-
-	// 2. <<-- 수정된 부분 -->>
-	// DB에서 데이터를 읽어오기 전에, 이전에 저장되어 있던 원본 데이터 벡터를 깨끗하게 비웁니다.
 	m_originalDataA.clear();
 	m_originalDataB.clear();
 
-	// 3. DB 연동 및 데이터 조회 부분 (거의 동일)
 	CDatabase db;
 	CRecordset rs(&db);
 	CString sDsn = _T("DRIVER={MySQL ODBC 9.4 Unicode Driver};SERVER=192.168.0.62;PORT=3306;DATABASE=projectserver;USER=admin1;PASSWORD=Moble;OPTION=3;");
 	CString sql;
 
-	// 4. DB 조회가 끝나면, '생산품' 콤보 박스를 먼저 채웁니다.
-	// (PopulateCategoryCombos 함수 내부에서 다음 단계인 PopulateComponentCombos와 ApplyFilter를 연쇄적으로 호출할 것입니다.)
-	PopulateCategoryCombos();
-
-	if (hGrandParent != NULL) // 일(Day) 노드를 선택한 경우
+	try
 	{
-		SetProductViewColumns();
-		nYear = _ttoi(m_ctrlDateTree.GetItemText(hGrandParent));
-		nMonth = _ttoi(m_ctrlDateTree.GetItemText(hParent));
-		nDay = _ttoi(m_ctrlDateTree.GetItemText(hSelectedItem));
+		db.OpenEx(sDsn, CDatabase::noOdbcDialog);
 
-		try
+		if (hGrandParent != NULL) // 일(Day) 노드를 선택한 경우
 		{
-			db.Open(NULL, FALSE, FALSE, sDsn);
-			CString strDate;
-			strDate.Format(_T("%04d-%02d-%02d"), nYear, nMonth, nDay);
-			sql.Format(_T("SELECT device_name, component_name,quantity, defective, total FROM components_daily_snapshot WHERE snap_date = '%s'"), strDate);
-			rs.Open(CRecordset::forwardOnly, sql, CRecordset::readOnly);
+			SetProductViewColumns();
+			int nYear = _ttoi(m_ctrlDateTree.GetItemText(hGrandParent));
+			int nMonth = _ttoi(m_ctrlDateTree.GetItemText(hParent));
+			int nDay = _ttoi(m_ctrlDateTree.GetItemText(hSelectedItem));
 
-			while (!rs.IsEOF())
+			// --- 1단계 핵심: 오늘 날짜와 선택한 날짜 비교 ---
+			CTime selectedDate(nYear, nMonth, nDay, 0, 0, 0);
+			CTime currentDate = CTime::GetCurrentTime();
+
+			// 날짜만 비교하기 위해 시간 정보는 0으로 설정
+			CTime today(currentDate.GetYear(), currentDate.GetMonth(), currentDate.GetDay(), 0, 0, 0);
+
+			if (selectedDate == today)
 			{
-				// <<-- 수정된 부분 -->>
-				// CDataFormViewData 구조체 변수를 만들어 DB 데이터를 임시로 담습니다.
-				CDataFormViewData data;
-				rs.GetFieldValue(_T("device_name"), data.sDeviceName);
-				rs.GetFieldValue(_T("component_name"), data.sComponentName);
-				rs.GetFieldValue(_T("quantity"), data.sQuantity);
-				rs.GetFieldValue(_T("defective"), data.sDefective);
-				rs.GetFieldValue(_T("total"), data.sTotal);
+				// *** 2단계에서 이 부분을 채울 예정입니다. ***
+				// '오늘 날짜'일 경우: snapshot 데이터와 detection_log 데이터를 모두 조회하여 합산합니다.
+				// '오늘 날짜'일 경우: snapshot 데이터와 detection_log 데이터를 모두 조회하여 합산합니다.
 
-				// <<-- 수정된 부분 -->>
-				// 데이터를 리스트 컨트롤에 바로 추가하지 않고, 원본 데이터를 저장하는 벡터에 추가합니다.
-				if (data.sDeviceName == _T("노트북") || data.sDeviceName == _T("TV"))
+				// 1. 데이터를 임시 저장하고 합산하기 위한 map을 선언합니다.
+				//    (Key: "제품명|부품명", Value: 데이터 구조체)
+				std::map<CString, CDataFormViewData> dailyDataMap;
+
+				// 2. 먼저 'snapshot' 테이블에서 오늘 자 데이터를 가져와 map에 저장합니다.
+				sql = _T("SELECT device_name, component_name, quantity, defective, total FROM components_daily_snapshot WHERE snap_date = CURDATE()");
+				rs.Open(CRecordset::forwardOnly, sql, CRecordset::readOnly);
+				while (!rs.IsEOF())
 				{
-					m_originalDataA.push_back(data);
+					CDataFormViewData data;
+					rs.GetFieldValue(_T("device_name"), data.sDeviceName);
+					rs.GetFieldValue(_T("component_name"), data.sComponentName);
+					rs.GetFieldValue(_T("quantity"), data.sQuantity);
+					rs.GetFieldValue(_T("defective"), data.sDefective);
+
+					CString key = data.sDeviceName + _T("|") + data.sComponentName;
+					dailyDataMap[key] = data;
+					rs.MoveNext();
 				}
-				else
+				rs.Close();
+
+				// 3. 다음으로 'detection_log' 테이블에서 실시간 데이터를 가져옵니다.
+				//    (참고: device_name은 detection_log에 없으므로 product_name으로 대체합니다)
+				sql = _T("SELECT product_name, component_name, object_type, COUNT(*) as cnt FROM detection_log WHERE DATE(detected_at) = CURDATE() GROUP BY product_name, component_name, object_type");
+				rs.Open(CRecordset::forwardOnly, sql, CRecordset::readOnly);
+				while (!rs.IsEOF())
 				{
-					m_originalDataB.push_back(data);
+					CString productName, componentName, objectType, strCnt;
+					rs.GetFieldValue(_T("product_name"), productName);
+					rs.GetFieldValue(_T("component_name"), componentName);
+					rs.GetFieldValue(_T("object_type"), objectType);
+					rs.GetFieldValue(_T("cnt"), strCnt);
+
+					CString key = productName + _T("|") + componentName;
+					int count = _ttoi(strCnt);
+
+					// 4. map에 있는 기존 데이터에 실시간 데이터를 더해줍니다.
+					if (objectType == _T("normal"))
+					{
+						int current_q = _ttoi(dailyDataMap[key].sQuantity);
+						dailyDataMap[key].sQuantity.Format(_T("%d"), current_q + count);
+					}
+					else if (objectType == _T("defective"))
+					{
+						int current_d = _ttoi(dailyDataMap[key].sDefective);
+						dailyDataMap[key].sDefective.Format(_T("%d"), current_d + count);
+					}
+
+					// device_name, component_name이 map에 없었을 경우를 대비해 설정
+					dailyDataMap[key].sDeviceName = productName;
+					dailyDataMap[key].sComponentName = componentName;
+
+					rs.MoveNext();
 				}
-				rs.MoveNext();
+				rs.Close();
+
+				// 5. 합산이 완료된 map의 데이터를 최종적으로 m_originalDataA/B 벡터에 옮깁니다.
+				// 5. 합산이 완료된 map의 데이터를 최종적으로 m_originalDataA/B 벡터에 옮깁니다.
+				for (std::map<CString, CDataFormViewData>::iterator it = dailyDataMap.begin(); it != dailyDataMap.end(); ++it)
+				{
+					CDataFormViewData finalData = it->second; // val 대신 it->second 사용
+					int quantity = _ttoi(finalData.sQuantity);
+					int defective = _ttoi(finalData.sDefective);
+					finalData.sTotal.Format(_T("%d"), quantity + defective); // Total 재계산
+
+					if (finalData.sDeviceName == _T("노트북") || finalData.sDeviceName == _T("TV"))
+						m_originalDataA.push_back(finalData);
+					else
+						m_originalDataB.push_back(finalData);
+				}
+			}
+			else
+			{
+				// '과거 날짜'일 경우: 기존 로직대로 snapshot 데이터만 조회합니다.
+				CString strDate;
+				strDate.Format(_T("%04d-%02d-%02d"), nYear, nMonth, nDay);
+				sql.Format(_T("SELECT device_name, component_name, quantity, defective, total FROM components_daily_snapshot WHERE snap_date = '%s'"), strDate);
+				rs.Open(CRecordset::forwardOnly, sql, CRecordset::readOnly);
+
+				while (!rs.IsEOF())
+				{
+					CDataFormViewData data;
+					rs.GetFieldValue(_T("device_name"), data.sDeviceName);
+					rs.GetFieldValue(_T("component_name"), data.sComponentName);
+					rs.GetFieldValue(_T("quantity"), data.sQuantity);
+					rs.GetFieldValue(_T("defective"), data.sDefective);
+					rs.GetFieldValue(_T("total"), data.sTotal);
+
+					if (data.sDeviceName == _T("노트북") || data.sDeviceName == _T("TV"))
+						m_originalDataA.push_back(data);
+					else
+						m_originalDataB.push_back(data);
+
+					rs.MoveNext();
+				}
+				rs.Close();
 			}
 		}
-		catch (CDBException* e)
+		else if (hParent != NULL) // 월(Month) 노드를 선택한 경우	
 		{
-			AfxMessageBox(_T("DB 조회 중 오류 발생: ") + e->m_strError);
-			e->Delete();
-		}
-		if (rs.IsOpen()) rs.Close();
-		if (db.IsOpen()) db.Close();
-	}
-	else if (hParent != NULL) // 월(Month) 노드를 선택한 경우
-	{
-		SetSummaryViewColumns(_T("월 총생산량"));
-		nYear = _ttoi(m_ctrlDateTree.GetItemText(hParent));
-		nMonth = _ttoi(m_ctrlDateTree.GetItemText(hSelectedItem));
+			SetSummaryViewColumns(_T("월 총생산량"));
+			int nYear = _ttoi(m_ctrlDateTree.GetItemText(hParent));
+			int nMonth = _ttoi(m_ctrlDateTree.GetItemText(hSelectedItem));
 
-		try
-		{
-			db.Open(NULL, FALSE, FALSE, sDsn);
-			sql.Format(_T("SELECT device_name, component_name, SUM(quantity) AS qty, SUM(defective) AS def, SUM(total) AS tot ")
-				_T("FROM components_daily_snapshot ")
-				_T("WHERE YEAR(snap_date) = %d AND MONTH(snap_date) = %d ")
-				_T("GROUP BY device_name, component_name"), nYear, nMonth);
-			rs.Open(CRecordset::forwardOnly, sql, CRecordset::readOnly);
+			// =================================================================
+			// ** 월간 보기 실시간 데이터 연동 코드 **
+			// =================================================================
+			CTime currentDate = CTime::GetCurrentTime();
+			bool isCurrentMonth = (nYear == currentDate.GetYear() && nMonth == currentDate.GetMonth());
 
-			while (!rs.IsEOF())
+			if (isCurrentMonth)
 			{
-				// <<-- 수정된 부분 -->>
-				CDataFormViewData data;
-				rs.GetFieldValue(_T("device_name"), data.sDeviceName);
-				rs.GetFieldValue(_T("component_name"), data.sComponentName);
-				rs.GetFieldValue(_T("qty"), data.sQuantity);
-				rs.GetFieldValue(_T("def"), data.sDefective);
-				rs.GetFieldValue(_T("tot"), data.sTotal);
+				// '현재 월'일 경우: snapshot의 과거 데이터와 detection_log의 오늘 데이터를 합산
+				std::map<CString, CDataFormViewData> monthlyDataMap;
 
-				if (data.sDeviceName.Find(_T("노트북")) != -1 || data.sDeviceName.Find(_T("TV")) != -1)
+				// 1. 'snapshot'에서 이번 달의 어제까지 데이터를 가져와 map에 저장
+				sql.Format(_T("SELECT device_name, component_name, SUM(quantity) AS qty, SUM(defective) AS def FROM components_daily_snapshot WHERE YEAR(snap_date) = %d AND MONTH(snap_date) = %d AND DAY(snap_date) < DAY(CURDATE()) GROUP BY device_name, component_name"), nYear, nMonth);
+				rs.Open(CRecordset::forwardOnly, sql, CRecordset::readOnly);
+				while (!rs.IsEOF())
 				{
-					m_originalDataA.push_back(data);
+					CDataFormViewData data;
+					rs.GetFieldValue(_T("device_name"), data.sDeviceName);
+					rs.GetFieldValue(_T("component_name"), data.sComponentName);
+					rs.GetFieldValue(_T("qty"), data.sQuantity);
+					rs.GetFieldValue(_T("def"), data.sDefective);
+
+					CString key = data.sDeviceName + _T("|") + data.sComponentName;
+					monthlyDataMap[key] = data;
+					rs.MoveNext();
 				}
-				else
+				rs.Close();
+
+				// 2. 'detection_log'에서 오늘 자 실시간 데이터를 가져와 map에 더해줌
+				sql = _T("SELECT product_name, component_name, object_type, COUNT(*) as cnt FROM detection_log WHERE DATE(detected_at) = CURDATE() GROUP BY product_name, component_name, object_type");
+				rs.Open(CRecordset::forwardOnly, sql, CRecordset::readOnly);
+				while (!rs.IsEOF())
 				{
-					m_originalDataB.push_back(data);
+					CString productName, componentName, objectType, strCnt;
+					rs.GetFieldValue(_T("product_name"), productName);
+					rs.GetFieldValue(_T("component_name"), componentName);
+					rs.GetFieldValue(_T("object_type"), objectType);
+					rs.GetFieldValue(_T("cnt"), strCnt);
+
+					CString key = productName + _T("|") + componentName;
+					int count = _ttoi(strCnt);
+
+					if (objectType == _T("normal"))
+					{
+						int current_q = _ttoi(monthlyDataMap[key].sQuantity);
+						monthlyDataMap[key].sQuantity.Format(_T("%d"), current_q + count);
+					}
+					else if (objectType == _T("defective"))
+					{
+						int current_d = _ttoi(monthlyDataMap[key].sDefective);
+						monthlyDataMap[key].sDefective.Format(_T("%d"), current_d + count);
+					}
+					monthlyDataMap[key].sDeviceName = productName;
+					monthlyDataMap[key].sComponentName = componentName;
+					rs.MoveNext();
 				}
-				rs.MoveNext();
+				rs.Close();
+
+				// 3. 합산이 완료된 map 데이터를 최종 벡터에 옮김
+				for (std::map<CString, CDataFormViewData>::iterator it = monthlyDataMap.begin(); it != monthlyDataMap.end(); ++it)
+				{
+					CDataFormViewData finalData = it->second;
+					int quantity = _ttoi(finalData.sQuantity);
+					int defective = _ttoi(finalData.sDefective);
+					finalData.sTotal.Format(_T("%d"), quantity + defective);
+
+					if (finalData.sDeviceName.Find(_T("노트북")) != -1 || finalData.sDeviceName.Find(_T("TV")) != -1)
+						m_originalDataA.push_back(finalData);
+					else
+						m_originalDataB.push_back(finalData);
+				}
+			}
+			else
+			{
+				// '과거 월'일 경우: 기존 로직대로 snapshot 데이터만 조회
+				sql.Format(_T("SELECT device_name, component_name, SUM(quantity) AS qty, SUM(defective) AS def, SUM(total) AS tot FROM components_daily_snapshot WHERE YEAR(snap_date) = %d AND MONTH(snap_date) = %d GROUP BY device_name, component_name"), nYear, nMonth);
+				rs.Open(CRecordset::forwardOnly, sql, CRecordset::readOnly);
+
+				while (!rs.IsEOF())
+				{
+					CDataFormViewData data;
+					rs.GetFieldValue(_T("device_name"), data.sDeviceName);
+					rs.GetFieldValue(_T("component_name"), data.sComponentName);
+					rs.GetFieldValue(_T("qty"), data.sQuantity);
+					rs.GetFieldValue(_T("def"), data.sDefective);
+					rs.GetFieldValue(_T("tot"), data.sTotal);
+
+					if (data.sDeviceName.Find(_T("노트북")) != -1 || data.sDeviceName.Find(_T("TV")) != -1)
+						m_originalDataA.push_back(data);
+					else
+						m_originalDataB.push_back(data);
+
+					rs.MoveNext();
+				}
+				rs.Close();
+			}
+			// =================================================================
+			}
+		else // 년(Year) 노드를 선택한 경우
+		{
+			SetSummaryViewColumns(_T("년 총생산량"));
+			int nYear = _ttoi(m_ctrlDateTree.GetItemText(hSelectedItem));
+
+			// =================================================================
+			// ** 연간 보기 실시간 데이터 연동 코드 **
+			// =================================================================
+			CTime currentDate = CTime::GetCurrentTime();
+			bool isCurrentYear = (nYear == currentDate.GetYear());
+
+			if (isCurrentYear)
+			{
+				// '현재 연도'일 경우: snapshot의 과거 데이터와 detection_log의 오늘 데이터를 합산
+				std::map<CString, CDataFormViewData> yearlyDataMap;
+
+				// 1. 'snapshot'에서 올해의 어제까지 데이터를 가져와 map에 저장
+				sql.Format(_T("SELECT device_name, component_name, SUM(quantity) AS qty, SUM(defective) AS def FROM components_daily_snapshot WHERE YEAR(snap_date) = %d AND snap_date < CURDATE() GROUP BY device_name, component_name"), nYear);
+				rs.Open(CRecordset::forwardOnly, sql, CRecordset::readOnly);
+				while (!rs.IsEOF())
+				{
+					CDataFormViewData data;
+					rs.GetFieldValue(_T("device_name"), data.sDeviceName);
+					rs.GetFieldValue(_T("component_name"), data.sComponentName);
+					rs.GetFieldValue(_T("qty"), data.sQuantity);
+					rs.GetFieldValue(_T("def"), data.sDefective);
+
+					CString key = data.sDeviceName + _T("|") + data.sComponentName;
+					yearlyDataMap[key] = data;
+					rs.MoveNext();
+				}
+				rs.Close();
+
+				// 2. 'detection_log'에서 오늘 자 실시간 데이터를 가져와 map에 더해줌
+				sql = _T("SELECT product_name, component_name, object_type, COUNT(*) as cnt FROM detection_log WHERE DATE(detected_at) = CURDATE() GROUP BY product_name, component_name, object_type");
+				rs.Open(CRecordset::forwardOnly, sql, CRecordset::readOnly);
+				while (!rs.IsEOF())
+				{
+					CString productName, componentName, objectType, strCnt;
+					rs.GetFieldValue(_T("product_name"), productName);
+					rs.GetFieldValue(_T("component_name"), componentName);
+					rs.GetFieldValue(_T("object_type"), objectType);
+					rs.GetFieldValue(_T("cnt"), strCnt);
+
+					CString key = productName + _T("|") + componentName;
+					int count = _ttoi(strCnt);
+
+					if (objectType == _T("normal"))
+					{
+						int current_q = _ttoi(yearlyDataMap[key].sQuantity);
+						yearlyDataMap[key].sQuantity.Format(_T("%d"), current_q + count);
+					}
+					else if (objectType == _T("defective"))
+					{
+						int current_d = _ttoi(yearlyDataMap[key].sDefective);
+						yearlyDataMap[key].sDefective.Format(_T("%d"), current_d + count);
+					}
+					yearlyDataMap[key].sDeviceName = productName;
+					yearlyDataMap[key].sComponentName = componentName;
+					rs.MoveNext();
+				}
+				rs.Close();
+
+				// 3. 합산이 완료된 map 데이터를 최종 벡터에 옮김
+				for (std::map<CString, CDataFormViewData>::iterator it = yearlyDataMap.begin(); it != yearlyDataMap.end(); ++it)
+				{
+					CDataFormViewData finalData = it->second;
+					int quantity = _ttoi(finalData.sQuantity);
+					int defective = _ttoi(finalData.sDefective);
+					finalData.sTotal.Format(_T("%d"), quantity + defective);
+
+					if (finalData.sDeviceName.Find(_T("TV")) != -1 || finalData.sDeviceName.Find(_T("노트북")) != -1)
+						m_originalDataA.push_back(finalData);
+					else
+						m_originalDataB.push_back(finalData);
+				}
+			}
+			else
+			{
+				// '과거 연도'일 경우: 기존 로직대로 snapshot 데이터만 조회
+				sql.Format(_T("SELECT device_name, component_name, SUM(quantity) AS qty, SUM(defective) AS def, SUM(total) AS tot FROM components_daily_snapshot WHERE YEAR(snap_date) = %d GROUP BY device_name, component_name"), nYear);
+				rs.Open(CRecordset::forwardOnly, sql, CRecordset::readOnly);
+
+				while (!rs.IsEOF())
+				{
+					CDataFormViewData data;
+					rs.GetFieldValue(_T("device_name"), data.sDeviceName);
+					rs.GetFieldValue(_T("component_name"), data.sComponentName);
+					rs.GetFieldValue(_T("qty"), data.sQuantity);
+					rs.GetFieldValue(_T("def"), data.sDefective);
+					rs.GetFieldValue(_T("tot"), data.sTotal);
+
+					if (data.sDeviceName.Find(_T("TV")) != -1 || data.sDeviceName.Find(_T("노트북")) != -1)
+						m_originalDataA.push_back(data);
+					else
+						m_originalDataB.push_back(data);
+
+					rs.MoveNext();
+				}
+				rs.Close();
 			}
 		}
-		catch (CDBException* e)
-		{
-			AfxMessageBox(_T("데이터베이스 조회 중 오류가 발생했습니다.\n") + e->m_strError);
-			e->Delete();
-		}
-
-		if (rs.IsOpen()) rs.Close();
-		if (db.IsOpen()) db.Close();
 	}
-	else // 년(Year) 노드를 선택한 경우
+	catch (CDBException* e)
 	{
-		SetSummaryViewColumns(_T("년 총생산량"));
-		nYear = _ttoi(m_ctrlDateTree.GetItemText(hSelectedItem));
-
-		try
-		{
-			db.Open(NULL, FALSE, FALSE, sDsn);
-			sql.Format(_T("SELECT device_name, component_name, SUM(quantity) AS qty, SUM(defective) AS def, SUM(total) AS tot ")
-				_T("FROM components_daily_snapshot ")
-				_T("WHERE YEAR(snap_date) = %d ")
-				_T("GROUP BY device_name, component_name"), nYear);
-			rs.Open(CRecordset::forwardOnly, sql, CRecordset::readOnly);
-
-			while (!rs.IsEOF())
-			{
-				// <<-- 수정된 부분 -->>
-				CDataFormViewData data;
-				rs.GetFieldValue(_T("device_name"), data.sDeviceName);
-				rs.GetFieldValue(_T("component_name"), data.sComponentName);
-				rs.GetFieldValue(_T("qty"), data.sQuantity);
-				rs.GetFieldValue(_T("def"), data.sDefective);
-				rs.GetFieldValue(_T("tot"), data.sTotal);
-
-				if (data.sDeviceName.Find(_T("TV")) != -1 || data.sDeviceName.Find(_T("노트북")) != -1)
-				{
-					m_originalDataA.push_back(data);
-				}
-				else
-				{
-					m_originalDataB.push_back(data);
-				}
-				rs.MoveNext();
-			}
-		}
-		catch (CDBException* e)
-		{
-			AfxMessageBox(_T("데이터베이스 조회 중 오류가 발생했습니다.\n") + e->m_strError);
-			e->Delete();
-		}
-
-		if (rs.IsOpen()) rs.Close();
-		if (db.IsOpen()) db.Close();
+		AfxMessageBox(_T("DB 조회 중 오류 발생: ") + e->m_strError);
+		e->Delete();
 	}
 
-	// 4. <<-- 새로 추가된 핵심 부분 -->>
-	// DB 조회가 모두 끝나고 원본 데이터가 벡터에 다 저장되면,
-	// 이 데이터를 바탕으로 콤보 박스를 채우고("전체", "TV", "노트북" 등)
-	// 리스트 컨트롤에 "전체" 필터를 적용하여 화면에 처음 보여줍니다.
+	if (db.IsOpen()) db.Close();
+
 	PopulateCategoryCombos();
 }
 
