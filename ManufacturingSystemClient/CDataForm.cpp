@@ -740,7 +740,7 @@ void CDataForm::OnBnClickedButtonAddAll()
 {
 	if (m_hUserSelectedItem == NULL)
 	{
-		AfxMessageBox(_T("전송 바구니에 담을 날짜를 먼저 선택해주세요."));
+		AfxMessageBox(_T("전송창에 담을 날짜를 먼저 선택해주세요."));
 		return;
 	}
 	CString strDateText = GetFullPath(m_hUserSelectedItem);
@@ -793,7 +793,7 @@ void CDataForm::OnBnClickedButtonAddSelected()
 {
 	if (m_hUserSelectedItem == NULL)
 	{
-		AfxMessageBox(_T("먼저 왼쪽 트리에서 기간을 선택해주세요."));
+		AfxMessageBox(_T("날짜를 선택해주세요."));
 		return;
 	}
 
@@ -801,7 +801,7 @@ void CDataForm::OnBnClickedButtonAddSelected()
 	bool bIsAnyItemSelected = false;
 	for (int i = 0; i < m_ctrlListALine.GetItemCount(); i++) { if (m_ctrlListALine.GetCheck(i)) { bIsAnyItemSelected = true; break; } }
 	if (!bIsAnyItemSelected) { for (int i = 0; i < m_ctrlListBLine.GetItemCount(); i++) { if (m_ctrlListBLine.GetCheck(i)) { bIsAnyItemSelected = true; break; } } }
-	if (!bIsAnyItemSelected) { AfxMessageBox(_T("전송 바구니에 담을 항목을 체크박스로 선택해주세요.")); return; }
+	if (!bIsAnyItemSelected) { AfxMessageBox(_T("전송창에 담을 항목을 체크해주세요.")); return; }
 
 	CString strDateText = GetFullPath(m_hUserSelectedItem);
 
