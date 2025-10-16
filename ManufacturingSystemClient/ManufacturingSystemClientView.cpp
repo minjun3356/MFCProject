@@ -124,7 +124,17 @@ void CManufacturingSystemClientView::OnTcnSelchangeMainTab(NMHDR* pNMHDR, LRESUL
 	if (m_pMonitoringForm) m_pMonitoringForm->ShowWindow(SW_HIDE);
 
 	if (nIndex == 0 && m_pDataForm) m_pDataForm->ShowWindow(SW_SHOW);
-	else if (nIndex == 1 && m_pGraphForm) m_pGraphForm->ShowWindow(SW_SHOW);
+	else if (nIndex == 1 && m_pGraphForm)
+	{
+		// =================================================================
+		// ** 3단계 수정 코드 **
+		// '그래프 조회' 탭을 누를 때마다 DB에서 데이터를 새로고침합니다.
+		// =================================================================
+		m_pGraphForm->LoadDataFromDB(); // <<-- DB 조회 함수 호출!
+		// =================================================================
+
+		m_pGraphForm->ShowWindow(SW_SHOW);
+	}
 	else if (nIndex == 2 && m_pMonitoringForm) m_pMonitoringForm->ShowWindow(SW_SHOW);
 
 	*pResult = 0;

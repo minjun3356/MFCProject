@@ -102,7 +102,7 @@ public:
 	// 메시지 맵 함수
 	afx_msg void OnBnClickedButtonAddAll();
 	afx_msg void OnBnClickedButtonAddSelected();
-	afx_msg void OnBnClickedButtonViewData();
+	
 	afx_msg void OnBnClickedButtonSendMail();
 	afx_msg void OnTvnSelchangedDateTree(NMHDR* pNMHDR, LRESULT* pResult);
 	afx_msg void OnBnClickedButtonDeleteSelected();

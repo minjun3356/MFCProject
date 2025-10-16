@@ -1,30 +1,35 @@
-#include "pch.h"
+ï»¿#include "pch.h"
 #include "ManufacturingSystemClient.h"
 #include "CGraphForm.h"
 #include "afxdialogex.h"
 
-// GDI+ ¶óÀÌºê·¯¸® »ç¿ëÀ» À§ÇÑ ¼³Á¤
 #include <gdiplus.h>
 #pragma comment(lib, "gdiplus.lib")
 
 using namespace Gdiplus;
-
-
-// CGraphForm ´ëÈ­ »óÀÚ
 
 IMPLEMENT_DYNAMIC(CGraphForm, CDialogEx)
 
 CGraphForm::CGraphForm(CWnd* pParent /*=nullptr*/)
 	: CDialogEx(IDD_GRAPH_FORM, pParent)
 {
-	// GDI+ ÃÊ±âÈ­
 	GdiplusStartupInput gdiplusStartupInput;
 	GdiplusStartup(&m_gdiplusToken, &gdiplusStartupInput, NULL);
+
+	m_dailyProductionCount = 0;
+	m_dailyDefectCount = 0;
+	m_monthlyProductionCount = 0;
+	m_monthlyDefectCount = 0;
+
+	// --- 2ë‹¨ê³„ ì¶”ê°€: ë°°ì—´ ë³€ìˆ˜ ì´ˆê¸°í™” ---
+	for (int i = 0; i < 24; ++i) {
+		m_hourlyProduction[i] = 0;
+		m_hourlyDefects[i] = 0;
+	}
 }
 
 CGraphForm::~CGraphForm()
 {
-	// GDI+ ÇØÁ¦
 	GdiplusShutdown(m_gdiplusToken);
 }
 
@@ -37,9 +42,6 @@ BEGIN_MESSAGE_MAP(CGraphForm, CDialogEx)
 	ON_WM_PAINT()
 END_MESSAGE_MAP()
 
-
-// CGraphForm ¸Ş½ÃÁö Ã³¸®±â
-
 BOOL CGraphForm::OnInitDialog()
 {
 	CDialogEx::OnInitDialog();
@@ -49,82 +51,165 @@ BOOL CGraphForm::OnInitDialog()
 void CGraphForm::OnPaint()
 {
 	CPaintDC dc(this);
-	DrawDashboard(&dc); // ´ë½Ãº¸µå ±×¸®±â ÇÔ¼ö È£Ãâ
+	DrawDashboard(&dc);
 }
 
-// --- ¿©·¯ ±×·¡ÇÁ¸¦ ±×¸®´Â ¸ŞÀÎ ÇÔ¼ö ---
+// =================================================================
+// ** DB ì¡°íšŒ ë¡œì§ ìµœì¢… ìˆ˜ì • **
+// =================================================================
+void CGraphForm::LoadDataFromDB()
+{
+	// --- ë©¤ë²„ ë³€ìˆ˜ ì´ˆê¸°í™” ---
+	m_dailyProductionCount = 0;
+	m_dailyDefectCount = 0;
+	m_monthlyProductionCount = 0;
+	m_monthlyDefectCount = 0;
+	for (int i = 0; i < 24; ++i) {
+		m_hourlyProduction[i] = 0;
+		m_hourlyDefects[i] = 0;
+	}
+
+	CDatabase db;
+	try
+	{
+		CString sDsn = _T("DRIVER={MySQL ODBC 9.4 Unicode Driver};SERVER=192.168.0.62;PORT=3306;DATABASE=projectserver;USER=admin1;PASSWORD=Moble;OPTION=3;");
+		db.OpenEx(sDsn, CDatabase::noOdbcDialog);
+
+		CRecordset rs(&db);
+		CString sql;
+		CString strValue;
+
+		// --- 1. ì˜¤ëŠ˜ ì 'ì •ìƒ' ë° 'ë¶ˆëŸ‰' ê°œìˆ˜ ì¡°íšŒ (detection_log) ---
+		sql = _T("SELECT object_type, COUNT(*) FROM detection_log WHERE DATE(detected_at) = CURDATE() GROUP BY object_type");
+		rs.Open(CRecordset::forwardOnly, sql, CRecordset::readOnly);
+		while (!rs.IsEOF()) {
+			CString objType;
+			rs.GetFieldValue((short)0, objType);
+			rs.GetFieldValue((short)1, strValue);
+			if (objType == _T("normal")) {
+				m_dailyProductionCount = _ttoi(strValue);
+			}
+			else if (objType == _T("defective")) {
+				m_dailyDefectCount = _ttoi(strValue);
+			}
+			rs.MoveNext();
+		}
+		rs.Close();
+
+		// --- 2. 'ì›”ê°„' ëˆ„ì  ë°ì´í„° ì¡°íšŒ (snapshot) ---
+		int yesterday_monthly_prod = 0;
+		int yesterday_monthly_defect = 0;
+		sql.Format(_T("SELECT SUM(quantity) FROM components_daily_snapshot WHERE YEAR(snap_date) = YEAR(CURDATE()) AND MONTH(snap_date) = MONTH(CURDATE()) AND DAY(snap_date) < DAY(CURDATE())"));
+		rs.Open(CRecordset::forwardOnly, sql, CRecordset::readOnly);
+		if (!rs.IsEOF()) { rs.GetFieldValue((short)0, strValue); yesterday_monthly_prod = _ttoi(strValue); }
+		rs.Close();
+		sql.Format(_T("SELECT SUM(defective) FROM components_daily_snapshot WHERE YEAR(snap_date) = YEAR(CURDATE()) AND MONTH(snap_date) = MONTH(CURDATE()) AND DAY(snap_date) < DAY(CURDATE())"));
+		rs.Open(CRecordset::forwardOnly, sql, CRecordset::readOnly);
+		if (!rs.IsEOF()) { rs.GetFieldValue((short)0, strValue); yesterday_monthly_defect = _ttoi(strValue); }
+		rs.Close();
+		m_monthlyProductionCount = yesterday_monthly_prod + m_dailyProductionCount;
+		m_monthlyDefectCount = yesterday_monthly_defect + m_dailyDefectCount;
+
+		// --- 3. ì‹œê°„ëŒ€ë³„ ìƒì‚°ëŸ‰/ë¶ˆëŸ‰í’ˆ ì§‘ê³„ (detection_log) ---
+		sql = _T("SELECT HOUR(detected_at) AS hour, object_type, COUNT(*) AS cnt FROM detection_log WHERE DATE(detected_at) = CURDATE() GROUP BY HOUR(detected_at), object_type");
+		rs.Open(CRecordset::forwardOnly, sql, CRecordset::readOnly);
+		while (!rs.IsEOF()) {
+			CString strHour, objType, strCnt;
+			rs.GetFieldValue(_T("hour"), strHour);
+			rs.GetFieldValue(_T("object_type"), objType);
+			rs.GetFieldValue(_T("cnt"), strCnt);
+
+			int hour = _ttoi(strHour);
+			if (hour >= 0 && hour < 24) {
+				if (objType == _T("normal")) {
+					m_hourlyProduction[hour] = _ttoi(strCnt);
+				}
+				else if (objType == _T("defective")) {
+					m_hourlyDefects[hour] = _ttoi(strCnt);
+				}
+			}
+			rs.MoveNext();
+		}
+		rs.Close();
+	}
+	catch (CDBException* e)
+	{
+		AfxMessageBox(_T("ê·¸ë˜í”„ ë°ì´í„° ì¡°íšŒ ì¤‘ DB ì˜¤ë¥˜ ë°œìƒ: ") + e->m_strError);
+		e->Delete();
+	}
+
+	if (db.IsOpen()) db.Close();
+	Invalidate();
+}
+
+
+// --- ì—¬ëŸ¬ ê·¸ë˜í”„ë¥¼ ê·¸ë¦¬ëŠ” ë©”ì¸ í•¨ìˆ˜ ---
 void CGraphForm::DrawDashboard(CDC* pDC)
 {
 	Graphics graphics(pDC->m_hDC);
-	graphics.SetSmoothingMode(SmoothingModeAntiAlias); // ºÎµå·´°Ô ±×¸®±â
+	graphics.SetSmoothingMode(SmoothingModeAntiAlias);
 
 	CRect rect;
-	GetClientRect(&rect); // CGraphForm ÀÚ½ÅÀÇ Å©±â¸¦ °¡Á®¿É´Ï´Ù.
+	GetClientRect(&rect);
 
-	// ÀüÃ¼ ¹è°æ»ö
 	SolidBrush backBrush(Color(255, 255, 255, 255));
 	graphics.FillRectangle(&backBrush, 0, 0, rect.Width(), rect.Height());
 
-	// --- È­¸é ¿µ¿ª ºĞÇÒ ---
-	CRect rectTopLeft(0, 0, rect.Width() / 2, rect.Height() / 2);
-	CRect rectTopRight(rect.Width() / 2, 0, rect.Width(), rect.Height() / 2);
+	// --- í™”ë©´ ì˜ì—­ ë¶„í•  (ìˆ˜ì •) ---
+	CRect rectTop(0, 0, rect.Width(), rect.Height() / 2);
 	CRect rectBottom(0, rect.Height() / 2, rect.Width(), rect.Height());
 
-	// --- °¢ ¿µ¿ª¿¡ ±×·¡ÇÁ ±×¸®±â ---
-	DrawGoalCharts(graphics, rectTopLeft);
-	DrawDefectRateCharts(graphics, rectTopRight);
-	DrawLineChart(graphics, rectBottom); // <<< ¼öÁ¤µÈ ÇÔ¼ö È£Ãâ
+	// --- ê° ì˜ì—­ì— ê·¸ë˜í”„ ê·¸ë¦¬ê¸° (ë§‰ëŒ€ê·¸ë˜í”„ í˜¸ì¶œ ì‚­ì œ) ---
+	DrawProductionCharts(graphics, rectTop);
+	DrawLineChart(graphics, rectBottom);
 }
 
-// --- 1. ¿ŞÂÊ À§¿¡ µÎ °³ÀÇ µµ³Ó Â÷Æ® ±×¸®±â ---
-void CGraphForm::DrawGoalCharts(Graphics& graphics, const CRect& rect)
+// --- 1. ìƒë‹¨ì— ë‘ ê°œì˜ ìƒì‚°ëŸ‰ ì°¨íŠ¸ ê·¸ë¦¬ê¸° ---
+void CGraphForm::DrawProductionCharts(Graphics& graphics, const CRect& rect)
 {
-	// ¿ŞÂÊ À§ ¿µ¿ªÀ» ´Ù½Ã ¹İÀ¸·Î ³ª´©¾î µÎ °³ÀÇ Â÷Æ® °ø°£À» ¸¸µì´Ï´Ù.
+	// --- ë ˆì´ì•„ì›ƒ ìˆ˜ì •: ìƒë‹¨ ì˜ì—­ì„ ë‹¤ì‹œ ë°˜ìœ¼ë¡œ ë‚˜ëˆ„ì–´ ì¤‘ì•™ì— ë°°ì¹˜ ---
 	CRect rectDaily(rect.left, rect.top, rect.left + rect.Width() / 2, rect.bottom);
-	CRect rectWeekly(rect.left + rect.Width() / 2, rect.top, rect.right, rect.bottom);
+	CRect rectMonthly(rect.left + rect.Width() / 2, rect.top, rect.right, rect.bottom);
 
-	// »ùÇÃ µ¥ÀÌÅÍ
-	float dailyRate = 95.5f;
-	float weeklyRate = 89.2f;
-
-	// ÇïÆÛ ÇÔ¼ö¸¦ È£ÃâÇÏ¿© °¢°¢ÀÇ µµ³Ó Â÷Æ®¸¦ ±×¸³´Ï´Ù.
-	DrawSingleDonutChart(graphics, rectDaily, _T("ÀÏÀÏ »ı»ê·®"), dailyRate, Color(255, 99, 132, 255)); // ÆÄ¶õ»ö °è¿­
-	DrawSingleDonutChart(graphics, rectWeekly, _T("¿ù°£ »ı»ê·®"), weeklyRate, Color(255, 77, 184, 112)); // ³ì»ö °è¿­
+	DrawProductionDonutChart(graphics, rectDaily, _T("ì¼ì¼ ìƒì‚°ëŸ‰ ë° ë¶ˆëŸ‰ë¥ "), m_dailyProductionCount, m_dailyDefectCount, Color(255, 99, 132, 255));
+	DrawProductionDonutChart(graphics, rectMonthly, _T("ì›”ê°„ ìƒì‚°ëŸ‰ ë° ë¶ˆëŸ‰ë¥ "), m_monthlyProductionCount, m_monthlyDefectCount, Color(255, 77, 184, 112));
 }
 
-// --- µµ³Ó Â÷Æ® ÇÏ³ª¸¦ ±×¸®´Â ÇïÆÛ ÇÔ¼ö ---
-void CGraphForm::DrawSingleDonutChart(Graphics& graphics, const CRect& rect, CString title, float percentage, Gdiplus::Color color)
+// --- ìƒì‚°ëŸ‰/ë¶ˆëŸ‰ë¥  ë„ë„› ì°¨íŠ¸ í•˜ë‚˜ë¥¼ ê·¸ë¦¬ëŠ” í—¬í¼ í•¨ìˆ˜ ---
+void CGraphForm::DrawProductionDonutChart(Graphics& graphics, const CRect& rect, CString title, int productionCount, int defectCount, Gdiplus::Color color)
 {
-	// ÆùÆ® ¼³Á¤
 	FontFamily fontFamily(L"Arial");
 	Gdiplus::Font titleFont(&fontFamily, 12, FontStyleBold, UnitPixel);
-	Gdiplus::Font percentFont(&fontFamily, 18, FontStyleBold, UnitPixel);
+	// --- ìˆ˜ì •: ì„¸ ì¤„ì„ ë„£ê¸° ìœ„í•´ í°íŠ¸ í¬ê¸°ë¥¼ 12ë¡œ ì¡°ì • ---
+	Gdiplus::Font dataFont(&fontFamily, 12, FontStyleBold, UnitPixel);
 	SolidBrush textBrush(Color(255, 0, 0, 0));
 	StringFormat format;
 	format.SetAlignment(StringAlignmentCenter);
 	format.SetLineAlignment(StringAlignmentCenter);
 
-	// Á¦¸ñ ±×¸®±â
+	// ì œëª© ê·¸ë¦¬ê¸°
 	PointF titlePoint((REAL)(rect.left + rect.Width() / 2), (REAL)(rect.top + 20));
 	graphics.DrawString((const WCHAR*)title, -1, &titleFont, titlePoint, &format, &textBrush);
 
-	// Â÷Æ® ¿µ¿ª °è»ê
-	int diameter = min(rect.Width(), rect.Height()) - 60;
+	// ì°¨íŠ¸ ì˜ì—­ ê³„ì‚°
+	int diameter = min(rect.Width(), rect.Height()) - 70;
 	int holeSize = diameter / 2;
 	Rect pieRect(rect.left + (rect.Width() - diameter) / 2,
 		rect.top + (rect.Height() - diameter) / 2,
 		diameter,
 		diameter);
 
-	// ¹è°æ(ÀüÃ¼ 100%) ¿ø ±×¸®±â (È¸»ö)
-	SolidBrush backPieBrush(Color(255, 224, 224, 224));
+	// ë°°ê²½(ë¶ˆëŸ‰) ì› ê·¸ë¦¬ê¸°
+	SolidBrush backPieBrush(Color(255, 225, 135, 180));
 	graphics.FillPie(&backPieBrush, pieRect, 0.0f, 360.0f);
 
-	// ´Ş¼º·ü ±×¸®±â (ÁöÁ¤µÈ »ö»ó)
+	// ì–‘í’ˆ ë¹„ìœ¨ ê³„ì‚° ë° ê·¸ë¦¬ê¸°
+	int total = productionCount + defectCount;
+	float goodRatePercentage = (total > 0) ? ((float)productionCount / total) * 360.0f : 0.0f;
 	SolidBrush forePieBrush(color);
-	graphics.FillPie(&forePieBrush, pieRect, -90.0f, percentage * 3.6f);
+	graphics.FillPie(&forePieBrush, pieRect, -90.0f, goodRatePercentage);
 
-	// °¡¿îµ¥ ±¸¸Û ¶Õ±â (Èò»ö)
+	// ê°€ìš´ë° êµ¬ë© ëš«ê¸° (í°ìƒ‰)
 	SolidBrush holeBrush(Color(255, 255, 255, 255));
 	graphics.FillEllipse(&holeBrush,
 		pieRect.X + (diameter - holeSize) / 2,
@@ -132,164 +217,168 @@ void CGraphForm::DrawSingleDonutChart(Graphics& graphics, const CRect& rect, CSt
 		holeSize,
 		holeSize);
 
-	// °¡¿îµ¥ ÅØ½ºÆ®(%) ±×¸®±â
-	CString strRate;
-	strRate.Format(_T("%.1f%%"), percentage);
-	PointF percentPoint((REAL)pieRect.GetLeft() + (REAL)pieRect.Width / 2.0f, (REAL)pieRect.GetTop() + (REAL)pieRect.Height / 2.0f);
-	graphics.DrawString((const WCHAR*)strRate, -1, &percentFont, percentPoint, &format, &textBrush);
+	// =================================================================
+	// ** í…ìŠ¤íŠ¸ í‘œì‹œ ìˆ˜ì • **
+	// ê°€ìš´ë° í…ìŠ¤íŠ¸(ì´ ìƒì‚°ëŸ‰, ìƒì‚°, ë¶ˆëŸ‰) ê·¸ë¦¬ê¸°
+	// =================================================================
+	CString strTotal, strProd, strDefect;
+	strTotal.Format(_T("ì´ ìƒì‚°ëŸ‰: %d"), total);
+	strProd.Format(_T("ìƒì‚°: %d"), productionCount);
+	strDefect.Format(_T("ë¶ˆëŸ‰: %d"), defectCount);
+
+	// ì„¸ ì¤„ í…ìŠ¤íŠ¸ì˜ Y ì¢Œí‘œ ê³„ì‚°
+	REAL centerX = (REAL)pieRect.GetLeft() + (REAL)pieRect.Width / 2.0f;
+	REAL centerY = (REAL)pieRect.GetTop() + (REAL)pieRect.Height / 2.0f;
+	REAL lineSpacing = 16.0f; // ì¤„ ê°„ê²©
+
+	PointF totalPoint(centerX, centerY - lineSpacing); // ìœ—ì¤„
+	PointF prodPoint(centerX, centerY);                // ì¤‘ê°„ì¤„
+	PointF defectPoint(centerX, centerY + lineSpacing); // ì•„ë«ì¤„
+
+	graphics.DrawString((const WCHAR*)strTotal, -1, &dataFont, totalPoint, &format, &textBrush);
+	graphics.DrawString((const WCHAR*)strProd, -1, &dataFont, prodPoint, &format, &textBrush);
+	graphics.DrawString((const WCHAR*)strDefect, -1, &dataFont, defectPoint, &format, &textBrush);
+	// =================================================================
 }
 
+// --- 2. ë§‰ëŒ€ ê·¸ë˜í”„ ê´€ë ¨ í•¨ìˆ˜ë“¤ì€ ëª¨ë‘ ì‚­ì œ ---
 
-// --- 2. ¿À¸¥ÂÊ À§¿¡ µÎ °³ÀÇ ¸·´ë ±×·¡ÇÁ ±×¸®±â ---
-void CGraphForm::DrawDefectRateCharts(Graphics& graphics, const CRect& rect)
-{
-	// ¿À¸¥ÂÊ À§ ¿µ¿ªÀ» ´Ù½Ã ¹İÀ¸·Î ³ª´©¾î µÎ °³ÀÇ Â÷Æ® °ø°£À» ¸¸µì´Ï´Ù.
-	CRect rectDaily(rect.left, rect.top, rect.left + rect.Width() / 2, rect.bottom);
-	CRect rectWeekly(rect.left + rect.Width() / 2, rect.top, rect.right, rect.bottom);
-
-	// »ùÇÃ µ¥ÀÌÅÍ
-	float dailyData[] = { 5.2f, 12.1f, 3.5f }; // ÀÏÀÏ ºÒ·®·ü
-	float weeklyData[] = { 4.8f, 10.5f, 4.1f }; // ÁÖ°£ ºÒ·®·ü
-	Color colors[] = { Color(255, 255, 102, 102), Color(255, 102, 178, 255), Color(255, 102, 255, 102) };
-
-	// ÇïÆÛ ÇÔ¼ö¸¦ È£ÃâÇÏ¿© °¢°¢ÀÇ ¸·´ë ±×·¡ÇÁ¸¦ ±×¸³´Ï´Ù.
-	DrawSingleBarChart(graphics, rectDaily, _T("ÀÏÀÏ Á¦Ç°º° ºÒ·®·ü"), dailyData, colors);
-	DrawSingleBarChart(graphics, rectWeekly, _T("¿ù°£ Á¦Ç°º° ºÒ·®·ü"), weeklyData, colors);
-}
-
-// --- ¸·´ë ±×·¡ÇÁ ÇÏ³ª¸¦ ±×¸®´Â ÇïÆÛ ÇÔ¼ö ---
-void CGraphForm::DrawSingleBarChart(Graphics& graphics, const CRect& rect, CString title, float data[], Gdiplus::Color colors[])
-{
-	CString labels[] = { _T("CPU"), _T("GPU"), _T("RAM") };
-
-	// ÆùÆ® ¼³Á¤
-	FontFamily fontFamily(L"Arial");
-	Gdiplus::Font titleFont(&fontFamily, 12, FontStyleBold, UnitPixel);
-	Gdiplus::Font labelFont(&fontFamily, 10, FontStyleRegular, UnitPixel);
-	SolidBrush textBrush(Color(255, 0, 0, 0));
-	StringFormat centerFormat, rightFormat;
-	centerFormat.SetAlignment(StringAlignmentCenter);
-	rightFormat.SetAlignment(StringAlignmentFar);
-
-	// Á¦¸ñ ±×¸®±â
-	PointF titlePoint((REAL)(rect.left + rect.Width() / 2), (REAL)(rect.top + 20));
-	graphics.DrawString((const WCHAR*)title, -1, &titleFont, titlePoint, &centerFormat, &textBrush);
-
-	// YÃà ¹× ¸·´ë À§Ä¡ °è»ê
-	int barWidth = 25;
-	int spacing = 15;
-	int chartHeight = rect.Height() - 70;
-	int bottomY = rect.bottom - 30;
-	int leftX = rect.left + 40; // YÃàÀ» ±×¸± ¿ŞÂÊ ¿©¹é
-	int startX = leftX + 10;
-
-	// YÃà ¼± ±×¸®±â
-	Pen axisPen(Color(255, 128, 128, 128), 1);
-	graphics.DrawLine(&axisPen, leftX, rect.top + 35, leftX, bottomY);
-
-	// YÃà ´«±İ ¹× ·¹ÀÌºí ±×¸®±â
-	int maxRate = 15; // ÃÖ´ë ºÒ·®·ü 15%·Î °¡Á¤
-	int tickCount = 3; // 5, 10, 15% ¼¼ °³ÀÇ ´«±İ
-	for (int i = 1; i <= tickCount; ++i)
-	{
-		float rate = (float)i * (maxRate / tickCount);
-		int yPos = bottomY - (int)(rate / maxRate * chartHeight);
-
-		graphics.DrawLine(&axisPen, leftX - 5, yPos, leftX, yPos);
-
-		CString strRate;
-		strRate.Format(_T("%.0f%%"), rate);
-		PointF ratePoint((REAL)(leftX - 7), (REAL)(yPos - 7));
-		graphics.DrawString((const WCHAR*)strRate, -1, &labelFont, ratePoint, &rightFormat, &textBrush);
-	}
-
-	// ¸·´ë ±×·¡ÇÁ ±×¸®±â
-	for (int i = 0; i < 3; ++i)
-	{
-		int barHeight = (int)(data[i] / maxRate * chartHeight);
-		int currentX = startX + i * (barWidth + spacing);
-
-		SolidBrush brush(colors[i]);
-		graphics.FillRectangle(&brush, currentX, bottomY - barHeight, barWidth, barHeight);
-
-		// XÃà ·¹ÀÌºí ±×¸®±â
-		PointF pointF((REAL)currentX + barWidth / 2, (REAL)(bottomY + 5));
-		graphics.DrawString((const WCHAR*)labels[i], -1, &labelFont, pointF, &centerFormat, &textBrush);
-	}
-}
-
-// --- 3. ¾Æ·¡ÂÊ¿¡ ²ªÀº¼± ±×·¡ÇÁ ±×¸®±â (¼öÁ¤µÊ) ---
+// --- 3. ì•„ë˜ìª½ì— êº¾ì€ì„  ê·¸ë˜í”„ ê·¸ë¦¬ê¸° ---
 void CGraphForm::DrawLineChart(Graphics& graphics, const CRect& rect)
 {
-	// »ùÇÃ µ¥ÀÌÅÍ (24½Ã°£)
-	int productionData[] = { 10, 12, 11, 15, 20, 30, 50, 80, 120, 130, 110, 90, 85, 88, 95, 115, 100, 70, 60, 40, 35, 20, 15, 10 };
-	int defectData[] = { 1, 0, 1, 2, 2, 3, 5, 8, 10, 11, 9, 8, 7, 9, 11, 12, 8, 5, 6, 4, 3, 2, 1, 1 };
 	const int dataCount = 24;
 
-	// ÆùÆ® ¹× Ææ ¼³Á¤
 	FontFamily fontFamily(L"Arial");
 	Gdiplus::Font titleFont(&fontFamily, 14, FontStyleBold, UnitPixel);
 	Gdiplus::Font labelFont(&fontFamily, 10, FontStyleRegular, UnitPixel);
+	// --- ìˆ˜ì •: í•˜ë‹¨ ë°ì´í„° í‘œì‹œìš© í°íŠ¸ ì¶”ê°€ ---
+	Gdiplus::Font dataTextFont(&fontFamily, 9, FontStyleRegular, UnitPixel);
 	SolidBrush textBrush(Color(255, 0, 0, 0));
 	StringFormat centerFormat, rightFormat;
 	centerFormat.SetAlignment(StringAlignmentCenter);
 	rightFormat.SetAlignment(StringAlignmentFar);
 	Pen axisPen(Color(255, 180, 180, 180));
-	Pen productionPen(Color(255, 99, 132, 255), 2.0f); // »ı»ê·® ¼± (ÆÄ¶õ»ö)
-	Pen defectPen(Color(255, 255, 99, 132), 2.0f);   // ºÒ·®Ç° ¼± (»¡°£»ö)
+	Pen productionPen(Color(255, 99, 132, 255), 2.0f);
+	Pen defectPen(Color(255, 225, 135, 180), 2.0f);
 
-	// Á¦¸ñ ±×¸®±â
 	PointF titlePoint((REAL)(rect.left + rect.Width() / 2), (REAL)(rect.top + 20));
-	graphics.DrawString(L"½Ã°£´ëº° »ı»ê·® ¹× ºÒ·®Ç° ÃßÀÌ", -1, &titleFont, titlePoint, &centerFormat, &textBrush);
+	graphics.DrawString(L"ì‹œê°„ëŒ€ë³„ ìƒì‚°ëŸ‰ ë° ë¶ˆëŸ‰í’ˆ ì¶”ì´", -1, &titleFont, titlePoint, &centerFormat, &textBrush);
 
-	// Â÷Æ® ¿µ¿ª °è»ê
-	int chartHeight = rect.Height() - 80;
+	// --- ìˆ˜ì •: í•˜ë‹¨ ì—¬ë°± ì¶”ê°€ ---
+	int bottomMargin = 70; // ê¸°ì¡´ 40ì—ì„œ 70ìœ¼ë¡œ ëŠ˜ë ¤ ê³µê°„ í™•ë³´
+	int chartHeight = rect.Height() - (40 + bottomMargin); // ìƒë‹¨ ì—¬ë°± 40
 	int chartWidth = rect.Width() - 80;
-	int bottomY = rect.bottom - 40;
+	int bottomY = rect.bottom - bottomMargin;
 	int leftX = rect.left + 50;
 
-	// X, YÃà ±×¸®±â
-	graphics.DrawLine(&axisPen, leftX, rect.top + 40, leftX, bottomY); // YÃà
-	graphics.DrawLine(&axisPen, leftX, bottomY, rect.right - 30, bottomY); // XÃà
+	graphics.DrawLine(&axisPen, leftX, rect.top + 40, leftX, bottomY);
+	graphics.DrawLine(&axisPen, leftX, bottomY, rect.right - 30, bottomY);
 
-	// YÃà ´«±İ ±×¸®±â (ÃÖ´ë »ı»ê·® ±âÁØ)
-	int maxProduction = 150;
-	for (int i = 1; i <= 3; i++)
+	int maxDataValue = 0;
+	for (int i = 0; i < dataCount; ++i) {
+		if (m_hourlyProduction[i] > maxDataValue) {
+			maxDataValue = m_hourlyProduction[i];
+		}
+		if (m_hourlyDefects[i] > maxDataValue) {
+			maxDataValue = m_hourlyDefects[i];
+		}
+	}
+	int maxProductionY = (maxDataValue == 0) ? 10 : ((maxDataValue - 1) / 10 + 1) * 10;
+
+	for (int value = 10; value <= maxProductionY; value += 10)
 	{
-		int value = i * (maxProduction / 3);
-		int yPos = bottomY - (int)((float)value / maxProduction * chartHeight);
+		int yPos = bottomY - (int)((float)value / maxProductionY * chartHeight);
 		CString strValue;
 		strValue.Format(_T("%d"), value);
 		PointF valuePoint((REAL)(leftX - 7), (REAL)(yPos - 7));
 		graphics.DrawString((const WCHAR*)strValue, -1, &labelFont, valuePoint, &rightFormat, &textBrush);
+		Pen dashPen(Color(255, 220, 220, 220));
+		dashPen.SetDashStyle(DashStyleDot);
+		graphics.DrawLine(&dashPen, leftX, yPos, rect.right - 30, yPos);
 	}
 
-	// XÃà ´«±İ ±×¸®±â (6½Ã°£ °£°İ)
 	float xInterval = (float)chartWidth / (dataCount - 1);
-	for (int i = 0; i < dataCount; i += 6)
+	for (int i = 0; i < dataCount; i++)
 	{
 		int xPos = leftX + (int)(i * xInterval);
-		CString strLabel;
-		strLabel.Format(_T("%d½Ã"), i);
-		PointF labelPoint((REAL)xPos, (REAL)(bottomY + 5));
-		graphics.DrawString((const WCHAR*)strLabel, -1, &labelFont, labelPoint, &centerFormat, &textBrush);
+		if (i % 3 == 0) {
+			CString strLabel;
+			strLabel.Format(_T("%dì‹œ"), i);
+			PointF labelPoint((REAL)xPos, (REAL)(bottomY + 5));
+			graphics.DrawString((const WCHAR*)strLabel, -1, &labelFont, labelPoint, &centerFormat, &textBrush);
+		}
+		graphics.DrawLine(&axisPen, xPos, bottomY, xPos, bottomY + 3);
 	}
 
-	// µ¥ÀÌÅÍ Æ÷ÀÎÆ® ¹è¿­ »ı¼º
 	PointF* productionPoints = new PointF[dataCount];
 	PointF* defectPoints = new PointF[dataCount];
 	for (int i = 0; i < dataCount; i++)
 	{
 		float x = (float)(leftX + i * xInterval);
-		float yProduction = (float)(bottomY - ((float)productionData[i] / maxProduction * chartHeight));
-		float yDefect = (float)(bottomY - ((float)defectData[i] / maxProduction * chartHeight));
+		float yProduction = (float)(bottomY - ((float)m_hourlyProduction[i] / maxProductionY * chartHeight));
+		float yDefect = (float)(bottomY - ((float)m_hourlyDefects[i] / maxProductionY * chartHeight));
 		productionPoints[i] = PointF(x, yProduction);
 		defectPoints[i] = PointF(x, yDefect);
 	}
 
-	// ¼± ±×¸®±â
 	graphics.DrawLines(&productionPen, productionPoints, dataCount);
 	graphics.DrawLines(&defectPen, defectPoints, dataCount);
+
+	SolidBrush productionBrush(Color(255, 99, 132, 255));
+	SolidBrush defectBrush(Color(255, 225, 135, 180));
+	REAL dotSize = 6.0f;
+
+	for (int i = 0; i < dataCount; i++)
+	{
+		if (m_hourlyProduction[i] > 0) {
+			graphics.FillEllipse(&productionBrush, productionPoints[i].X - dotSize / 2, productionPoints[i].Y - dotSize / 2, dotSize, dotSize);
+		}
+		if (m_hourlyDefects[i] > 0) {
+			graphics.FillEllipse(&defectBrush, defectPoints[i].X - dotSize / 2, defectPoints[i].Y - dotSize / 2, dotSize, dotSize);
+		}
+	}
+
+	// =================================================================
+	// ** í•˜ë‹¨ ë°ì´í„° í‘œì‹œ ì½”ë“œ **
+	// =================================================================
+	for (int i = 0; i < dataCount; i++)
+	{
+		// ìƒì‚°ëŸ‰ ë˜ëŠ” ë¶ˆëŸ‰í’ˆì´ ìˆì„ ê²½ìš°ì—ë§Œ í…ìŠ¤íŠ¸ë¥¼ í‘œì‹œ
+		if (m_hourlyProduction[i] > 0 || m_hourlyDefects[i] > 0)
+		{
+			int xPos = leftX + (int)(i * xInterval);
+
+			// ìƒì‚°ëŸ‰ í…ìŠ¤íŠ¸
+			CString strProd;
+			strProd.Format(_T("%dê°œ"), m_hourlyProduction[i]);
+			PointF prodPoint((REAL)xPos, (REAL)(bottomY + 20)); // ì‹œê°„ í…ìŠ¤íŠ¸ ì•„ë˜
+			graphics.DrawString((const WCHAR*)strProd, -1, &dataTextFont, prodPoint, &centerFormat, &productionBrush);
+
+			// ë¶ˆëŸ‰í’ˆ í…ìŠ¤íŠ¸
+			CString strDefect;
+			strDefect.Format(_T("%dê°œ"), m_hourlyDefects[i]);
+			PointF defectPoint((REAL)xPos, (REAL)(bottomY + 32)); // ìƒì‚°ëŸ‰ í…ìŠ¤íŠ¸ ì•„ë˜
+			graphics.DrawString((const WCHAR*)strDefect, -1, &dataTextFont, defectPoint, &centerFormat, &defectBrush);
+		}
+	}
+	// =================================================================
+
+	StringFormat legendFormat;
+	legendFormat.SetAlignment(StringAlignmentNear);
+	legendFormat.SetLineAlignment(StringAlignmentCenter);
+	REAL legendX = (REAL)leftX + 15;
+	REAL legendY = (REAL)rect.top + 45;
+	REAL boxSize = 10.0f;
+	REAL textOffset = 5.0f;
+	REAL lineSpacing = 18.0f;
+	RectF prodBox(legendX, legendY, boxSize, boxSize);
+	graphics.FillRectangle(&productionBrush, prodBox);
+	PointF prodTextPoint(legendX + boxSize + textOffset, legendY + boxSize / 2);
+	graphics.DrawString(L"ìƒì‚°ëŸ‰", -1, &labelFont, prodTextPoint, &legendFormat, &textBrush);
+	RectF defectBox(legendX, legendY + lineSpacing, boxSize, boxSize);
+	graphics.FillRectangle(&defectBrush, defectBox);
+	PointF defectTextPoint(legendX + boxSize + textOffset, legendY + lineSpacing + boxSize / 2);
+	graphics.DrawString(L"ë¶ˆëŸ‰í’ˆ", -1, &labelFont, defectTextPoint, &legendFormat, &textBrush);
 
 	delete[] productionPoints;
 	delete[] defectPoints;

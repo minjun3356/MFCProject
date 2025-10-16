@@ -56,8 +56,7 @@ void CDataForm::DoDataExchange(CDataExchange* pDX)
 // <<< 메시지 맵 수정 >>>
 BEGIN_MESSAGE_MAP(CDataForm, CDialogEx)
 	ON_BN_CLICKED(IDC_BUTTON_ADD_ALL, &CDataForm::OnBnClickedButtonAddAll)
-	ON_BN_CLICKED(IDC_BUTTON_ADD_SELECTED, &CDataForm::OnBnClickedButtonAddSelected)
-	ON_BN_CLICKED(IDC_BUTTON_VIEW_DATA, &CDataForm::OnBnClickedButtonViewData)
+	ON_BN_CLICKED(IDC_BUTTON_ADD_SELECTED, &CDataForm::OnBnClickedButtonAddSelected)	
 	ON_BN_CLICKED(IDC_BUTTON_SEND_MAIL, &CDataForm::OnBnClickedButtonSendMail)
 	ON_NOTIFY(TVN_SELCHANGED, IDC_DATE_TREE, &CDataForm::OnTvnSelchangedDateTree)
 	ON_BN_CLICKED(IDC_BUTTON_DELETE_SELECTED, &CDataForm::OnBnClickedButtonDeleteSelected)
@@ -693,35 +692,6 @@ void CDataForm::OnBnClickedButtonAddSelected()
 	}
 }
 
-void CDataForm::OnBnClickedButtonViewData()
-{
-	int nItemCount = m_ctrlBasketList.GetItemCount();
-	if (nItemCount == 0)
-	{
-		AfxMessageBox(_T("조회할 항목을 먼저 바구니에 담아주세요."));
-		return;
-	}
-	CString strMessage = _T("다음 항목들의 데이터를 서버에 요청합니다:\n\n");
-	for (int i = 0; i < nItemCount; i++)
-	{
-		strMessage += m_ctrlBasketList.GetItemText(i, 0) + _T("\n");
-	}
-	AfxMessageBox(strMessage);
-
-	CMainFrame* pMainFrame = (CMainFrame*)AfxGetMainWnd();
-	if (pMainFrame != nullptr)
-	{
-		COutputWnd* pOutputWnd = pMainFrame->GetOutputWnd();
-		if (pOutputWnd != nullptr)
-		{
-			pOutputWnd->AddLog(_T("데이터 조회를 성공적으로 완료했습니다."));
-		}
-	}
-
-	m_ctrlBasketList.DeleteAllItems();
-
-	m_basketItems.clear(); // UI 바구니를 비울 때, 실제 데이터 벡터도 함께 비웁니다.
-}
 
 void CDataForm::OnBnClickedButtonSendMail()
 {
