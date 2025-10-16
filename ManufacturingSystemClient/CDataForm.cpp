@@ -745,17 +745,26 @@ void CDataForm::OnBnClickedButtonAddAll()
 	}
 	CString strDateText = GetFullPath(m_hUserSelectedItem);
 
-	// <<-- 수정: 기존 내용을 지우는 코드를 삭제했습니다! -->>
-	// m_ctrlBasketList.DeleteAllItems();  <-- 삭제
-	// m_basketItems.clear();              <-- 삭제
-
-	// 1. UI 리스트에는 새로운 요약 정보를 '추가'합니다.
+	// =================================================================
+	// ** 중복 방지 기능 추가 **
+	// =================================================================
 	CString strBasketItem;
 	strBasketItem.Format(_T("[%s] 전체 데이터"), strDateText);
+
+	// 1. '전송 바구니'에 이미 똑같은 항목이 있는지 검사합니다.
+	for (int i = 0; i < m_ctrlBasketList.GetItemCount(); i++)
+	{
+		if (m_ctrlBasketList.GetItemText(i, 0) == strBasketItem)
+		{
+			AfxMessageBox(strBasketItem + _T("\n\n항목은 중복된 데이터라서 추가하지 않았습니다."));
+			return; // 중복이므로 함수를 종료합니다.
+		}
+	}
+	// =================================================================
+
+	// 2. 중복이 아닐 경우에만 UI 리스트와 실제 데이터에 추가합니다.
 	m_ctrlBasketList.InsertItem(0, strBasketItem);
 
-	// 2. 눈에 보이지 않는 m_basketItems 벡터에도 실제 모든 데이터를 '추가'합니다.
-	// A-Line의 모든 데이터를 m_basketItems에 추가
 	for (int i = 0; i < m_ctrlListALine.GetItemCount(); i++)
 	{
 		BasketData data = { strDateText, _T("A-Line"),
@@ -764,13 +773,14 @@ void CDataForm::OnBnClickedButtonAddAll()
 							m_ctrlListALine.GetItemText(i, 4) };
 		m_basketItems.push_back(data);
 	}
-	// B-Line의 모든 데이터를 m_basketItems에 추가
 	for (int i = 0; i < m_ctrlListBLine.GetItemCount(); i++)
 	{
 		BasketData data = { strDateText, _T("B-Line"),
 							m_ctrlListBLine.GetItemText(i, 0), m_ctrlListBLine.GetItemText(i, 1),
 							m_ctrlListBLine.GetItemText(i, 2), m_ctrlListBLine.GetItemText(i, 3),
 							m_ctrlListBLine.GetItemText(i, 4) };
+		// '전체 데이터'를 식별하기 위해 product 필드를 비워둡니다.
+		data.product = _T("");
 		m_basketItems.push_back(data);
 	}
 
@@ -787,142 +797,177 @@ void CDataForm::OnBnClickedButtonAddSelected()
 		return;
 	}
 
+	// ... (체크박스 선택 여부 확인 코드는 기존과 동일) ...
 	bool bIsAnyItemSelected = false;
-	for (int i = 0; i < m_ctrlListALine.GetItemCount(); i++)
-	{
-		if (m_ctrlListALine.GetCheck(i))
-		{
-			bIsAnyItemSelected = true;
-			break;
-		}
-	}
-	if (!bIsAnyItemSelected)
-	{
-		for (int i = 0; i < m_ctrlListBLine.GetItemCount(); i++)
-		{
-			if (m_ctrlListBLine.GetCheck(i))
-			{
-				bIsAnyItemSelected = true;
-				break;
-			}
-		}
-	}
-	if (!bIsAnyItemSelected)
-	{
-		AfxMessageBox(_T("전송 바구니에 담을 항목을 체크박스로 선택해주세요."));
-		return;
-	}
+	for (int i = 0; i < m_ctrlListALine.GetItemCount(); i++) { if (m_ctrlListALine.GetCheck(i)) { bIsAnyItemSelected = true; break; } }
+	if (!bIsAnyItemSelected) { for (int i = 0; i < m_ctrlListBLine.GetItemCount(); i++) { if (m_ctrlListBLine.GetCheck(i)) { bIsAnyItemSelected = true; break; } } }
+	if (!bIsAnyItemSelected) { AfxMessageBox(_T("전송 바구니에 담을 항목을 체크박스로 선택해주세요.")); return; }
 
 	CString strDateText = GetFullPath(m_hUserSelectedItem);
 
-	// A-Line 처리
+	// =================================================================
+	// ** 중복 방지 기능 추가 **
+	// =================================================================
+	CStringArray duplicatedItems; // 중복된 항목의 이름을 저장할 목록
+
+	// --- A-Line 처리 ---
 	for (int i = 0; i < m_ctrlListALine.GetItemCount(); i++)
 	{
 		if (m_ctrlListALine.GetCheck(i))
 		{
-			// 1. UI 리스트에 표시할 텍스트 만들기
 			CString strProductText = m_ctrlListALine.GetItemText(i, 0);
 			CString strComponentText = m_ctrlListALine.GetItemText(i, 1);
 			CString strBasketItem;
 			strBasketItem.Format(_T("[%s] A-Line %s (%s) 데이터"), strDateText, strProductText, strComponentText);
-			m_ctrlBasketList.InsertItem(0, strBasketItem);
 
-			// 2. '파일 내보내기'용 상세 데이터를 BasketData 구조체에 담아 m_basketItems 벡터에 저장
-			BasketData data;
-			data.date = strDateText;
-			data.line = _T("A-Line");
-			data.product = m_ctrlListALine.GetItemText(i, 0);
-			data.component = m_ctrlListALine.GetItemText(i, 1);
-			data.quantity = m_ctrlListALine.GetItemText(i, 2);
-			data.defective = m_ctrlListALine.GetItemText(i, 3);
-			data.total = m_ctrlListALine.GetItemText(i, 4);
-			m_basketItems.push_back(data);
+			// 1. 중복 검사
+			bool isDuplicated = false;
+			for (int j = 0; j < m_ctrlBasketList.GetItemCount(); j++)
+			{
+				if (m_ctrlBasketList.GetItemText(j, 0) == strBasketItem)
+				{
+					isDuplicated = true;
+					duplicatedItems.Add(strBasketItem); // 중복 목록에 추가
+					break;
+				}
+			}
+
+			// 2. 중복이 아닐 경우에만 추가
+			if (!isDuplicated)
+			{
+				m_ctrlBasketList.InsertItem(0, strBasketItem);
+
+				BasketData data;
+				data.date = strDateText;
+				data.line = _T("A-Line");
+				data.product = m_ctrlListALine.GetItemText(i, 0);
+				data.component = m_ctrlListALine.GetItemText(i, 1);
+				data.quantity = m_ctrlListALine.GetItemText(i, 2);
+				data.defective = m_ctrlListALine.GetItemText(i, 3);
+				data.total = m_ctrlListALine.GetItemText(i, 4);
+				m_basketItems.push_back(data);
+			}
 		}
 	}
 
-	// B-Line 처리
+	// --- B-Line 처리 (A-Line과 동일) ---
 	for (int i = 0; i < m_ctrlListBLine.GetItemCount(); i++)
 	{
 		if (m_ctrlListBLine.GetCheck(i))
 		{
-			// 1. UI 리스트에 표시할 텍스트 만들기
 			CString strProductText = m_ctrlListBLine.GetItemText(i, 0);
 			CString strComponentText = m_ctrlListBLine.GetItemText(i, 1);
 			CString strBasketItem;
 			strBasketItem.Format(_T("[%s] B-Line %s (%s) 데이터"), strDateText, strProductText, strComponentText);
-			m_ctrlBasketList.InsertItem(0, strBasketItem);
 
-			// 2. '파일 내보내기'용 상세 데이터를 BasketData 구조체에 담아 m_basketItems 벡터에 저장
-			BasketData data;
-			data.date = strDateText;
-			data.line = _T("B-Line");
-			data.product = m_ctrlListBLine.GetItemText(i, 0);
-			data.component = m_ctrlListBLine.GetItemText(i, 1);
-			data.quantity = m_ctrlListBLine.GetItemText(i, 2);
-			data.defective = m_ctrlListBLine.GetItemText(i, 3);
-			data.total = m_ctrlListBLine.GetItemText(i, 4);
-			m_basketItems.push_back(data);
+			bool isDuplicated = false;
+			for (int j = 0; j < m_ctrlBasketList.GetItemCount(); j++)
+			{
+				if (m_ctrlBasketList.GetItemText(j, 0) == strBasketItem)
+				{
+					isDuplicated = true;
+					duplicatedItems.Add(strBasketItem);
+					break;
+				}
+			}
+
+			if (!isDuplicated)
+			{
+				m_ctrlBasketList.InsertItem(0, strBasketItem);
+
+				BasketData data;
+				data.date = strDateText;
+				data.line = _T("B-Line");
+				data.product = m_ctrlListBLine.GetItemText(i, 0);
+				data.component = m_ctrlListBLine.GetItemText(i, 1);
+				data.quantity = m_ctrlListBLine.GetItemText(i, 2);
+				data.defective = m_ctrlListBLine.GetItemText(i, 3);
+				data.total = m_ctrlListBLine.GetItemText(i, 4);
+				m_basketItems.push_back(data);
+			}
 		}
 	}
+
+	// 3. 중복된 항목이 있었으면 사용자에게 알려줍니다.
+	if (duplicatedItems.GetSize() > 0)
+	{
+		CString message = _T("다음 항목은 중복된 데이터라서 추가하지 않았습니다:\n\n");
+		for (INT_PTR i = 0; i < duplicatedItems.GetSize(); i++)
+		{
+			message += duplicatedItems.GetAt(i) + _T("\n");
+		}
+		AfxMessageBox(message);
+	}
+	// =================================================================
 
 	UpdateOriginalBasketData();
 
 	// 체크박스 해제
-	for (int i = 0; i < m_ctrlListALine.GetItemCount(); i++)
-	{
-		m_ctrlListALine.SetCheck(i, FALSE);
-	}
-	for (int i = 0; i < m_ctrlListBLine.GetItemCount(); i++)
-	{
-		m_ctrlListBLine.SetCheck(i, FALSE);
-	}
+	for (int i = 0; i < m_ctrlListALine.GetItemCount(); i++) m_ctrlListALine.SetCheck(i, FALSE);
+	for (int i = 0; i < m_ctrlListBLine.GetItemCount(); i++) m_ctrlListBLine.SetCheck(i, FALSE);
 }
 
 
 void CDataForm::OnBnClickedButtonSendMail()
 {
-	// 1. 파일 선택 대화상자를 열어 사용자에게 첨부할 파일을 선택하게 합니다.
-	//    (예: 방금 '파일로 내보내기'로 만든 ExportedData.csv 파일)
+	// 1. 파일 선택 대화상자를 엽니다.
 	CString strFilter = _T("CSV 파일 (*.csv)|*.csv|모든 파일 (*.*)|*.*||");
 	CFileDialog fileDlg(TRUE, _T("csv"), NULL, OFN_FILEMUSTEXIST | OFN_HIDEREADONLY, strFilter, this);
 
-	// 사용자가 '취소'를 누르면 함수를 종료합니다.
 	if (fileDlg.DoModal() != IDOK)
 	{
 		return;
 	}
-	// 선택한 파일의 전체 경로를 저장합니다.
 	CString strAttachmentPath = fileDlg.GetPathName();
 
 	// 2. 이메일 주소를 입력받는 대화상자를 엽니다.
 	CEmailDialog emailDlg;
 	if (emailDlg.DoModal() != IDOK)
 	{
-		return; // 사용자가 '취소'를 누르면 함수를 종료합니다.
+		return;
 	}
 
-	// 3. DataManager를 통해 메일 발송을 시도합니다.
+	// =================================================================
+	// ** 로그 기록 기능 추가 **
+	// =================================================================
+	// 3. 로그를 기록할 출력 창의 포인터를 미리 가져옵니다.
+	CMainFrame* pMainFrame = (CMainFrame*)AfxGetMainWnd();
+	COutputWnd* pOutputWnd = nullptr;
+	if (pMainFrame != nullptr)
+	{
+		pOutputWnd = pMainFrame->GetOutputWnd();
+	}
+	// =================================================================
+
+	// 4. DataManager를 통해 메일 발송을 시도합니다.
 	CDataManager dataManager;
 	CString strReason;
-	// <<-- 중요: SendMail 함수에 '파일 경로'를 넘겨주도록 변경되었습니다. -->>
 	if (dataManager.SendMail(strAttachmentPath, emailDlg.m_recipient, strReason))
 	{
 		AfxMessageBox(_T("메일을 성공적으로 발송했습니다."));
+
+		// --- 성공 로그 기록 ---
+		if (pOutputWnd != nullptr)
+		{
+			CString logMessage;
+			// AddLog 함수가 시간을 자동으로 찍어주므로 메시지만 전달합니다.
+			logMessage.Format(_T("메일 전송 성공. 수신자: %s, 첨부파일: %s"), emailDlg.m_recipient, strAttachmentPath);
+			pOutputWnd->AddLog(logMessage);
+		}
 	}
 	else
 	{
 		CString strMessage;
 		strMessage.Format(_T("메일 발송에 실패했습니다.\n\n이유: %s"), strReason);
 		AfxMessageBox(strMessage);
-	}
 
-	// 4. 메인 윈도우의 로그 창에 작업 기록을 남깁니다.
-	CMainFrame* pMainFrame = (CMainFrame*)AfxGetMainWnd();
-	if (pMainFrame != nullptr)
-	{
-		COutputWnd* pOutputWnd = pMainFrame->GetOutputWnd();
+		// --- 실패 로그 기록 ---
 		if (pOutputWnd != nullptr)
-			pOutputWnd->AddLog(_T("메일 전송이 시도되었습니다. 수신자: ") + emailDlg.m_recipient + _T(", 첨부파일: ") + strAttachmentPath);
+		{
+			CString logMessage;
+			logMessage.Format(_T("메일 전송 실패. 수신자: %s, 사유: %s"), emailDlg.m_recipient, strReason);
+			pOutputWnd->AddLog(logMessage);
+		}
 	}
 }
 
@@ -950,26 +995,74 @@ CString CDataForm::GetFullPath(HTREEITEM hItem)
 
 void CDataForm::OnBnClickedButtonDeleteSelected()
 {
-	// 리스트의 아래에서부터 위로 순회해야 인덱스가 꼬이지 않습니다.
-	for (int i = m_ctrlBasketList.GetItemCount() - 1; i >= 0; i--)
-	{
-		// 만약 현재 항목이 선택된 상태라면
-		if (m_ctrlBasketList.GetItemState(i, LVIS_SELECTED) == LVIS_SELECTED)
-		{
-			// 1. UI 리스트에서 해당 항목을 삭제합니다.
-			m_ctrlBasketList.DeleteItem(i);
+	// =================================================================
+	// ** 검색 중 삭제 버그 수정 코드 **
+	// =================================================================
 
-			// 2. m_basketItems 벡터에서도 같은 위치의 데이터를 삭제합니다.
-			//    (UI 리스트와 벡터는 항목이 추가된 순서가 역순이므로 인덱스 계산이 필요합니다)
-			int vector_index = m_basketItems.size() - 1 - i;
-			if (vector_index >= 0 && (size_t)vector_index < m_basketItems.size())
+	// 1. 삭제할 항목들의 '텍스트'를 임시로 저장할 목록을 만듭니다.
+	CStringArray itemsToDelete;
+	POSITION pos = m_ctrlBasketList.GetFirstSelectedItemPosition();
+	if (pos != NULL)
+	{
+		while (pos)
+		{
+			int nItem = m_ctrlBasketList.GetNextSelectedItem(pos);
+			itemsToDelete.Add(m_ctrlBasketList.GetItemText(nItem, 0));
+		}
+	}
+
+	// 삭제할 항목이 없으면 함수를 종료합니다.
+	if (itemsToDelete.IsEmpty())
+	{
+		return;
+	}
+
+	// 2. '실제 데이터'인 m_basketItems 벡터에서 삭제할 항목들을 찾아서 제거합니다.
+	//    (뒤에서부터 순회해야 인덱스가 꼬이지 않습니다.)
+	for (int i = m_basketItems.size() - 1; i >= 0; i--)
+	{
+		const auto& item = m_basketItems[i];
+		CString itemText; // UI에 표시되는 것과 동일한 형식의 텍스트를 만듭니다.
+
+		// '전체 데이터'인지 개별 데이터인지 형식에 따라 텍스트를 재구성합니다.
+		if (item.product.IsEmpty()) // '전체 데이터' 형식일 경우
+		{
+			itemText.Format(_T("[%s] 전체 데이터"), item.date);
+		}
+		else // 개별 데이터 형식일 경우
+		{
+			itemText.Format(_T("[%s] %s %s (%s) 데이터"), item.date, item.line, item.product, item.component);
+		}
+
+		// 재구성한 텍스트가 삭제 목록에 있는지 확인합니다.
+		for (INT_PTR j = 0; j < itemsToDelete.GetSize(); j++)
+		{
+			if (itemText == itemsToDelete.GetAt(j))
 			{
-				m_basketItems.erase(m_basketItems.begin() + vector_index);
+				// 일치하면 실제 데이터 벡터에서 삭제하고 다음 항목으로 넘어갑니다.
+				m_basketItems.erase(m_basketItems.begin() + i);
+				break;
 			}
 		}
 	}
-	// '전송 바구니' 원본 데이터도 갱신합니다 (검색 기능 때문)
-	UpdateOriginalBasketData();
+
+	// 3. '검색용 원본 데이터'인 m_originalBasketData도 동일한 방식으로 정리합니다.
+	for (int i = m_originalBasketData.GetCount() - 1; i >= 0; i--)
+	{
+		CString itemText = m_originalBasketData.GetAt(i);
+		for (INT_PTR j = 0; j < itemsToDelete.GetSize(); j++)
+		{
+			if (itemText == itemsToDelete.GetAt(j))
+			{
+				m_originalBasketData.RemoveAt(i);
+				break;
+			}
+		}
+	}
+
+	// 4. 마지막으로, 현재 검색창의 텍스트를 기준으로 화면을 완전히 새로고침합니다.
+	OnEnChangeEditSearch();
+	// =================================================================
 }
 
 void CDataForm::OnLvnKeydownBasketList(NMHDR* pNMHDR, LRESULT* pResult)
@@ -991,7 +1084,7 @@ void CDataForm::OnBnClickedButtonExportFile()
 		return;
 	}
 
-	// 2. 파일 저장 대화상자를 엽니다. (기존 코드와 동일)
+	// 2. 파일 저장 대화상자를 엽니다.
 	CString strFilter = _T("CSV 파일 (*.csv)|*.csv|모든 파일 (*.*)|*.*||");
 	CFileDialog dlg(FALSE, _T("csv"), _T("ExportedData.csv"), OFN_HIDEREADONLY | OFN_OVERWRITEPROMPT, strFilter, this);
 
@@ -1000,7 +1093,20 @@ void CDataForm::OnBnClickedButtonExportFile()
 		return; // 사용자가 취소를 누르면 함수 종료
 	}
 
-	// 3. CSV 파일을 생성하고 데이터를 씁니다. (친구 코드의 핵심 로직)
+	// =================================================================
+	// ** 로그 기록 기능 추가 **
+	// =================================================================
+	// 3. 로그를 기록할 출력 창의 포인터를 미리 가져옵니다.
+	CMainFrame* pMainFrame = (CMainFrame*)AfxGetMainWnd();
+	COutputWnd* pOutputWnd = nullptr;
+	if (pMainFrame != nullptr)
+	{
+		pOutputWnd = pMainFrame->GetOutputWnd();
+	}
+	// =================================================================
+
+
+	// 4. CSV 파일을 생성하고 데이터를 씁니다.
 	CFile file;
 	if (file.Open(dlg.GetPathName(), CFile::modeCreate | CFile::modeWrite))
 	{
@@ -1016,7 +1122,6 @@ void CDataForm::OnBnClickedButtonExportFile()
 		// m_basketItems 벡터에 저장된 모든 상세 데이터를 한 줄씩 CSV 형식으로 씁니다.
 		for (const auto& item : m_basketItems)
 		{
-			// 데이터에 포함될 수 있는 큰따옴표 처리 (CSV 규칙)
 			CString date = item.date; date.Replace(_T("\""), _T("\"\""));
 			CString product = item.product; product.Replace(_T("\""), _T("\"\""));
 			CString component = item.component; component.Replace(_T("\""), _T("\"\""));
@@ -1031,14 +1136,32 @@ void CDataForm::OnBnClickedButtonExportFile()
 
 		file.Close();
 
-		// 4. 작업 완료 후, UI 바구니와 실제 데이터 바구니를 모두 비웁니다.
+		AfxMessageBox(_T("CSV 파일 내보내기를 완료했으며, 요청 바구니를 비웠습니다."));
+
+		// --- 성공 로그 기록 ---
+		if (pOutputWnd != nullptr)
+		{
+			CString logMessage;
+			// AddLog 함수가 시간을 자동으로 찍어주므로 메시지만 전달합니다.
+			logMessage.Format(_T("파일 내보내기 성공. 경로: %s"), dlg.GetPathName());
+			pOutputWnd->AddLog(logMessage);
+		}
+
+		// 작업 완료 후, UI 바구니와 실제 데이터 바구니를 모두 비웁니다.
 		m_ctrlBasketList.DeleteAllItems();
 		m_basketItems.clear();
-		AfxMessageBox(_T("CSV 파일 내보내기를 완료했으며, 요청 바구니를 비웠습니다."));
 	}
 	else
 	{
 		AfxMessageBox(_T("파일을 저장하는 데 실패했습니다."));
+
+		// --- 실패 로그 기록 ---
+		if (pOutputWnd != nullptr)
+		{
+			CString logMessage;
+			logMessage.Format(_T("파일 내보내기 실패. 경로: %s"), dlg.GetPathName());
+			pOutputWnd->AddLog(logMessage);
+		}
 	}
 }
 

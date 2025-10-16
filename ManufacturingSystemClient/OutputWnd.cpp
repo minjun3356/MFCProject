@@ -38,7 +38,7 @@ int COutputWnd::OnCreate(LPCREATESTRUCT lpCreateStruct)
 	// 탭 창을 만듭니다.
 	if (!m_wndTabs.Create(CMFCTabCtrl::STYLE_FLAT, rectDummy, this, 1))
 	{
-		TRACE0("출력 탭 창을 만들지 못했습니다.\n");
+		TRACE0("출력 창을 만들 수 없습니다.\n");
 		return -1;      // 만들지 못했습니다.
 	}
 
@@ -48,35 +48,51 @@ int COutputWnd::OnCreate(LPCREATESTRUCT lpCreateStruct)
 	if (!m_wndOutputBuild.Create(dwStyle, rectDummy, &m_wndTabs, 2) ||
 		!m_wndOutputDebug.Create(dwStyle, rectDummy, &m_wndTabs, 3) ||
 		!m_wndOutputFind.Create(dwStyle, rectDummy, &m_wndTabs, 4) ||
-		!m_wndOutputLog.Create(dwStyle, rectDummy, &m_wndTabs, 5)) // <<< 로그 리스트 박스 생성
+		!m_wndOutputLog.Create(dwStyle, rectDummy, &m_wndTabs, 5)) // <<< 5번 ID로 시스템 로그 창 생성
 	{
-		TRACE0("출력 창을 만들지 못했습니다.\n");
+		TRACE0("출력 창을 만들 수 없습니다.\n");
 		return -1;      // 만들지 못했습니다.
 	}
 
 	UpdateFonts();
 
-	CString strTabName;
-	BOOL bNameValid;
+	// 탭에 창을 연결합니다.
+	m_wndTabs.AddTab(&m_wndOutputBuild, _T("빌드"), (UINT)0);
+	m_wndTabs.AddTab(&m_wndOutputDebug, _T("디버그"), (UINT)1);
+	m_wndTabs.AddTab(&m_wndOutputFind, _T("결과 찾기"), (UINT)2);
+	m_wndTabs.AddTab(&m_wndOutputLog, _T("시스템 로그"), (UINT)3); // <<< 시스템 로그 탭 추가
 
-	// 탭에 목록 창을 연결합니다.
-	bNameValid = strTabName.LoadString(IDS_BUILD_TAB);
-	ASSERT(bNameValid);
-	m_wndTabs.AddTab(&m_wndOutputBuild, strTabName, (UINT)0);
-	bNameValid = strTabName.LoadString(IDS_DEBUG_TAB);
-	ASSERT(bNameValid);
-	m_wndTabs.AddTab(&m_wndOutputDebug, strTabName, (UINT)1);
-	bNameValid = strTabName.LoadString(IDS_FIND_TAB);
-	ASSERT(bNameValid);
-	m_wndTabs.AddTab(&m_wndOutputFind, strTabName, (UINT)2);
+	// =================================================================
+	// ** 2단계 추가: 파일에서 과거 로그를 불러오는 코드 **
+	// =================================================================
+	try
+	{
+		// '읽기' 모드로 로그 파일을 엽니다.
+		CStdioFile logFile(_T("system_log.txt"), CFile::modeRead | CFile::typeText);
 
-	// +++ 새로운 시스템 로그 탭 추가 +++
-	m_wndTabs.AddTab(&m_wndOutputLog, _T("시스템 로그"), (UINT)3);
+		CString strLine;
+		// 파일의 끝까지 한 줄씩 읽어서 리스트 박스에 추가합니다.
+		while (logFile.ReadString(strLine))
+		{
+			m_wndOutputLog.AddString(strLine);
+		}
 
-	// 출력 탭을 더미 텍스트로 채웁니다.
-	FillBuildWindow();
-	FillDebugWindow();
-	FillFindWindow();
+		logFile.Close();
+
+		// 스크롤을 항상 맨 아래로 이동시켜 최신 로그가 보이게 합니다.
+		int nCount = m_wndOutputLog.GetCount();
+		if (nCount > 0)
+		{
+			m_wndOutputLog.SetTopIndex(nCount - 1);
+		}
+	}
+	catch (CFileException* e)
+	{
+		// 파일이 없거나 읽기 오류가 발생해도 프로그램은 정상 실행됩니다.
+		// (첫 실행 시에는 파일이 없는 것이 정상이므로 오류 메시지를 보여줄 필요는 없습니다.)
+		e->Delete();
+	}
+	// =================================================================
 
 	return 0;
 }
@@ -136,14 +152,33 @@ void COutputWnd::UpdateFonts()
 // +++ 로그 추가 함수 구현 +++
 void COutputWnd::AddLog(const CString& strLog)
 {
-	// 현재 시간을 가져와서 로그 앞에 추가
-	CTime t = CTime::GetCurrentTime();
-	CString strMessage;
-	strMessage.Format(_T("[%s] %s"), t.Format(_T("%H:%M:%S")), strLog);
+	// =================================================================
+	// ** 최종 수정 코드 **
+	// =================================================================
 
-	// 리스트 박스에 메시지 추가
-	m_wndOutputLog.AddString(strMessage);
+	// 1. 날짜와 시간이 모두 포함된 최종 로그 메시지를 딱 한 번만 만듭니다.
+	CTime t = CTime::GetCurrentTime();
+	CString strFinalMessage;
+	strFinalMessage.Format(_T("[%s] %s"), t.Format(_T("%Y-%m-%d %H:%M:%S")), strLog);
+
+	// 2. 완성된 메시지를 리스트 박스(화면)에 추가합니다.
+	m_wndOutputLog.AddString(strFinalMessage);
 	m_wndOutputLog.SetTopIndex(m_wndOutputLog.GetCount() - 1);
+
+	// 3. 동일하게 완성된 메시지를 파일에 저장합니다.
+	try
+	{
+		CStdioFile logFile(_T("system_log.txt"), CFile::modeCreate | CFile::modeNoTruncate | CFile::modeWrite | CFile::typeText);
+		logFile.SeekToEnd();
+		logFile.WriteString(strFinalMessage + _T("\n")); // 여기에 strFinalMessage를 사용합니다.
+		logFile.Close();
+	}
+	catch (CFileException* e)
+	{
+		e->ReportError();
+		e->Delete();
+	}
+	// =================================================================
 
 	// 로그가 추가되면 시스템 로그 탭을 활성화하여 바로 보여줌
 	m_wndTabs.SetActiveTab(3);

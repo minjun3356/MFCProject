@@ -29,7 +29,6 @@ public:
 	COutputWnd() noexcept;
 
 	void UpdateFonts();
-	void AddLog(const CString& strLog); // <<< 로그 추가 함수 선언
 
 	// 특성입니다.
 protected:
@@ -50,6 +49,8 @@ protected:
 	// 구현입니다.
 public:
 	virtual ~COutputWnd();
+
+	void AddLog(const CString& strLog);
 
 protected:
 	afx_msg int OnCreate(LPCREATESTRUCT lpCreateStruct);
