@@ -88,8 +88,8 @@ void CGraphForm::DrawGoalCharts(Graphics& graphics, const CRect& rect)
 	float weeklyRate = 89.2f;
 
 	// 헬퍼 함수를 호출하여 각각의 도넛 차트를 그립니다.
-	DrawSingleDonutChart(graphics, rectDaily, _T("일일 목표 달성률"), dailyRate, Color(255, 99, 132, 255)); // 파란색 계열
-	DrawSingleDonutChart(graphics, rectWeekly, _T("주간 목표 달성률"), weeklyRate, Color(255, 77, 184, 112)); // 녹색 계열
+	DrawSingleDonutChart(graphics, rectDaily, _T("일일 생산량"), dailyRate, Color(255, 99, 132, 255)); // 파란색 계열
+	DrawSingleDonutChart(graphics, rectWeekly, _T("월간 생산량"), weeklyRate, Color(255, 77, 184, 112)); // 녹색 계열
 }
 
 // --- 도넛 차트 하나를 그리는 헬퍼 함수 ---
@@ -154,7 +154,7 @@ void CGraphForm::DrawDefectRateCharts(Graphics& graphics, const CRect& rect)
 
 	// 헬퍼 함수를 호출하여 각각의 막대 그래프를 그립니다.
 	DrawSingleBarChart(graphics, rectDaily, _T("일일 제품별 불량률"), dailyData, colors);
-	DrawSingleBarChart(graphics, rectWeekly, _T("주간 제품별 불량률"), weeklyData, colors);
+	DrawSingleBarChart(graphics, rectWeekly, _T("월간 제품별 불량률"), weeklyData, colors);
 }
 
 // --- 막대 그래프 하나를 그리는 헬퍼 함수 ---
